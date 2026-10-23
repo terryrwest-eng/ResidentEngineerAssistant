@@ -182,5 +182,109 @@ check("bullets survive as real UTF-8", _has_bullet,
       "found" if _has_bullet else "NO BULLET IN OUTPUT")
 
 
+# ── Morena Pipelines multi-activity export (Interview + Dictate) ────────────
+from app.services.word import build_report_preview, generate_report_document  # noqa: E402
+
+morena_pipelines_multi = {
+    "general": {
+        "project_name": "Morena Pipelines",
+        "profile_key": "morena_pipelines",
+        "report_date": "2026-10-19",
+    },
+    "interview": {
+        "profile": "morena_pipelines",
+        "composed": [
+            {
+                "id": "work_summary",
+                "number": 1,
+                "title": "Work Summary & Pipe Installation",
+                "body": (
+                    "Starting stations: Excavation: Sta 124+55\n"
+                    "Potholing: Potholed at four locations on Morena Blvd."
+                ),
+            },
+            {
+                "id": "tm_tracking",
+                "number": 2,
+                "title": "Time & Material (T&M) Tracking",
+                "body": "No time and material work was performed this shift.",
+            },
+        ],
+    },
+    "activities": [
+        {
+            "work_area": "Daily Progress",
+            "stations": "Sta 124+55 to Sta 133+48",
+            "summary": (
+                "1. Work Summary & Pipe Installation\n"
+                "Starting stations: Excavation: Sta 124+55\n"
+                "Potholing: Potholed at four locations on Morena Blvd.\n\n"
+                "2. Time & Material (T&M) Tracking\n"
+                "No time and material work was performed this shift."
+            ),
+            "manpower": [{"trade": "LL-03- Laborers", "qty": 7}],
+            "equipment": [{"name": "LE-109- Skid Steer", "qty": 1}],
+            "interview_pass": 1,
+        },
+        {
+            "work_area": "Morena Blvd - Carpentry & Vault Formwork",
+            "stations": "Sta 118+00",
+            "summary": (
+                "• Start Time: 7:00 PM\n"
+                "• End Time: 5:00 AM\n"
+                "• Constructed formwork at the vault location."
+            ),
+            "manpower": [{"trade": "LL-03- Laborers", "qty": 2}, {"trade": "Carpenter", "qty": 1}],
+            "equipment": [{"name": "Light Tower", "qty": 1}],
+        },
+    ],
+}
+
+mp_preview = build_report_preview(morena_pipelines_multi)
+act_headers = [s["title"] for s in mp_preview["sections"] if s.get("is_activity_header")]
+check("Morena Pipelines renders a title header at the top of each activity",
+      act_headers == [
+          "Potholing — Sta 124+55 to Sta 133+48",
+          "Morena Blvd - Carpentry & Vault Formwork — Sta 118+00",
+      ],
+      str(act_headers))
+check("Morena Pipelines renders 8 sections per activity (2 headers + 16 sections = 18 blocks)",
+      len(mp_preview["sections"]) == 18, str(len(mp_preview["sections"])))
+act1_sec1 = mp_preview["sections"][1]["lines"]
+act1_sec7 = mp_preview["sections"][7]["lines"]
+act2_sec1 = mp_preview["sections"][10]["lines"]
+act2_sec7 = mp_preview["sections"][16]["lines"]
+check("Activity 1 Section 1 holds only Activity 1 narrative",
+      any("Potholed at four locations" in line for line in act1_sec1)
+      and not any("Constructed formwork" in line for line in act1_sec1),
+      str(act1_sec1))
+check("Activity 1 Section 7 holds only Activity 1 crew (7 Laborers)",
+      any("Laborers: 7" in line for line in act1_sec7), str(act1_sec7))
+check("Activity 2 Section 1 holds only Activity 2 narrative",
+      any("Constructed formwork at the vault" in line for line in act2_sec1)
+      and not any("Potholed at four locations" in line for line in act2_sec1),
+      str(act2_sec1))
+check("Activity 2 Section 7 holds only Activity 2 crew (2 Laborers, 1 Carpenter)",
+      any("Laborers: 2" in line for line in act2_sec7)
+      and any("Carpenter: 1" in line for line in act2_sec7),
+      str(act2_sec7))
+mp_stream = generate_report_document(morena_pipelines_multi)
+check("Morena Pipelines multi-activity docx generates cleanly",
+      mp_stream.getvalue()[:2] == b"PK", f"{len(mp_stream.getvalue())} bytes")
+
+morena_with_notes = dict(
+    morena_pipelines_multi,
+    general=dict(
+        morena_pipelines_multi["general"],
+        notes="Cloudy evening turned to rain around 10:00 PM\nOHLA worked at Morena Boulevard.",
+    ),
+)
+mp_notes_preview = build_report_preview(morena_with_notes)
+check("Morena Pipelines includes General Notes section at top when general.notes is present",
+      mp_notes_preview["sections"][0]["title"] == "General Notes"
+      and any("OHLA worked at Morena Boulevard." in line for line in mp_notes_preview["sections"][0]["lines"]),
+      str(mp_notes_preview["sections"][0]))
+
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
