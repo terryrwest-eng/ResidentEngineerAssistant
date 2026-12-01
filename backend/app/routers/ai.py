@@ -31,8 +31,10 @@ from app.core.config import GEMINI_API_KEY, GEMINI_MODEL_NAME, GEMINI_THINKING_L
 logger = logging.getLogger(__name__)
 from app.core.auth import require_user
 from app.services.narrative_model import (
+    FINETUNE_REWRITE_SYSTEM_PROMPT,
     call_narrative_endpoint,
     polish_inspector_prose_if_enabled,
+    warm_narrative_endpoint_async,
 )
 from app.services.summary_format import (
     DICTATION_SHAPE_RULES,
@@ -969,6 +971,7 @@ async def transcribe(request: TranscribeRequest):
     if not request.audio_data:
         raise HTTPException(status_code=400, detail='No audio data provided')
 
+    warm_narrative_endpoint_async('transcribe')
     client, model_name = _get_gemini_client()
 
     try:
@@ -1243,6 +1246,7 @@ async def transcribe_smart(request: SmartDictationRequest):
     if not request.audio_data:
         raise HTTPException(status_code=400, detail='No audio data provided')
 
+    warm_narrative_endpoint_async('transcribe')
     client, model_name = _get_gemini_client()
 
     try:
@@ -2540,7 +2544,7 @@ QUALITY STANDARDS:
         user_notes = f'RAW FIELD NOTES TO TRANSFORM:\n{request.text}'
 
         raw_text = call_narrative_endpoint(
-            system_prompt=full_system,
+            system_prompt=FINETUNE_REWRITE_SYSTEM_PROMPT,
             user_prompt=user_notes,
             where='rewrite',
             temperature=0.1,
@@ -3119,6 +3123,7 @@ async def bulk_transcribe(request: BulkDictateRequest):
     Deliberately does NOT build activities — the user confirms (and can edit)
     the transcript first, then calls /bulk-parse.
     """
+    warm_narrative_endpoint_async('bulk-transcribe')
     client, model_name = _get_gemini_client()
     try:
         audio_bytes = _decode_audio(request.audio_data)
@@ -3158,6 +3163,7 @@ async def bulk_parse(request: BulkParseRequest):
     if not transcription:
         raise HTTPException(status_code=400, detail='No transcription text provided.')
 
+    warm_narrative_endpoint_async('bulk-parse')
     client, model_name = _get_gemini_client()
 
     # Answers the inspector gave to a previous pass's questions. They are folded

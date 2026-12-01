@@ -301,6 +301,11 @@ from app.services import narrative_model  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 check(
+    "FINETUNE_REWRITE_SYSTEM_PROMPT contains zero parentheses",
+    "(" not in narrative_model.FINETUNE_REWRITE_SYSTEM_PROMPT
+    and ")" not in narrative_model.FINETUNE_REWRITE_SYSTEM_PROMPT,
+)
+check(
     "SECOND_PASS_BULLET_SYSTEM_PROMPT contains zero parentheses",
     "(" not in narrative_model.SECOND_PASS_BULLET_SYSTEM_PROMPT
     and ")" not in narrative_model.SECOND_PASS_BULLET_SYSTEM_PROMPT,
@@ -408,6 +413,45 @@ with patch("app.services.narrative_model.httpx.Client") as mock_http_cls:
         and len(bp2["activities"][0]["manpower"]) == 1,
         repr(bp2),
     )
+
+# H. Timeout circuit-breaker: if Activity 0 times out on cold start, remaining activities + general_notes
+# skip queued timeouts and return clean_inspector_prose immediately (1 HTTP attempt instead of 5).
+import httpx as _httpx  # noqa: E402
+
+narrative_model.reset_narrative_cooldowns()
+timeout_attempts = {"count": 0}
+
+
+def raise_read_timeout(*a, **kw):
+    timeout_attempts["count"] += 1
+    raise _httpx.ReadTimeout("The read operation timed out")
+
+
+with patch("app.services.narrative_model.httpx.Client") as mock_http_cls:
+    mock_http_cls.return_value.__enter__.return_value.post.side_effect = raise_read_timeout
+    STATE["json_reply"] = {
+        "activities": [
+            {"work_area": "Loc 1", "start_time": "7:00 AM", "end_time": "3:30 PM", "summary_html": "• Crew utilized seven (7) bolts.", "manpower": [], "equipment": []},
+            {"work_area": "Loc 2", "start_time": "7:00 AM", "end_time": "3:30 PM", "summary_html": "• The inspector visited Median 1.", "manpower": [], "equipment": []},
+            {"work_area": "Loc 3", "start_time": "7:00 AM", "end_time": "3:30 PM", "summary_html": "• Checked Air Vac 11 (AV-11).", "manpower": [], "equipment": []},
+            {"work_area": "Loc 4", "start_time": "7:00 AM", "end_time": "3:30 PM", "summary_html": "• Installed Best Management Practices (BMPs).", "manpower": [], "equipment": []},
+        ],
+        "locations": "Loc 1, Loc 2, Loc 3, Loc 4",
+        "general_notes": "The Resident Engineer visited all four sites.",
+        "questions": [],
+    }
+    r_cb = client.post("/api/ai/bulk-parse", json={"transcription": "Four activities today."})
+    bp_cb = r_cb.json()
+    check(
+        "/bulk-parse circuit-breaks after 1st timeout (1 attempt vs 5) and returns clean prose",
+        r_cb.status_code == 200
+        and timeout_attempts["count"] == 1
+        and "Crew used 7 bolts." in bp_cb["activities"][0]["summary_html"]
+        and "Visited Median 1." in bp_cb["activities"][1]["summary_html"]
+        and "Visited all four sites." in bp_cb["general_notes"],
+        repr((timeout_attempts["count"], bp_cb)),
+    )
+narrative_model.reset_narrative_cooldowns()
 
 # Reset config globals
 app_config.NARRATIVE_API_BASE = ""

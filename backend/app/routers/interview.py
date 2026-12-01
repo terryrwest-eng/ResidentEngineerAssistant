@@ -36,7 +36,10 @@ from app.routers.ai import (
     _transcribe_audio,
 )
 from app.routers.ai import _strip_reasoning
-from app.services.narrative_model import polish_inspector_prose_if_enabled
+from app.services.narrative_model import (
+    polish_inspector_prose_if_enabled,
+    warm_narrative_endpoint_async,
+)
 from app.services.report_profiles import get_profile, list_profiles
 from app.services.summary_format import (
     INSPECTOR_VOICE_RULES,
@@ -715,6 +718,7 @@ async def compose_report(request: ComposeRequest, _user=Depends(require_user)):
     if not blocks:
         return ComposeResponse(sections=[], status='empty', reason='Nothing was answered.')
 
+    warm_narrative_endpoint_async('interview.compose')
     client, model_name = _get_gemini_client()
     from google.genai import types as genai_types
 

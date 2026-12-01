@@ -34,7 +34,10 @@ from typing import Any
 
 from app.routers.interview import HOUSE_STYLE
 from app.services.day_record import DayRecord
-from app.services.narrative_model import polish_inspector_prose_if_enabled
+from app.services.narrative_model import (
+    polish_inspector_prose_if_enabled,
+    warm_narrative_endpoint_async,
+)
 from app.services.summary_format import clean_inspector_prose, with_opening_times
 
 logger = logging.getLogger(__name__)
@@ -271,6 +274,7 @@ def compose(record: DayRecord, client, model_name) -> dict[str, Any]:
     if not record.can_compose():
         raise NotReady(record.blocking(), record.conflicts)
 
+    warm_narrative_endpoint_async('composer.compose')
     prose = _write_prose(client, model_name, record)
     labels = record.instances.get(ACTIVITY_SECTION, [])
 

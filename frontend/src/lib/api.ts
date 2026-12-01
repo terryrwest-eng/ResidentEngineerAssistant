@@ -338,7 +338,7 @@ export const scanApi = {
       { text, field_type: fieldType, project },
       // Rewriting into a numbered-section format is a full rewrite of the day,
       // not a line tidy, so it needs longer than the default.
-      { timeout: 180000 },
+      { timeout: 300000 },
     );
     return response.data;
   },
@@ -401,7 +401,7 @@ export const scanApi = {
     const response = await api.post('/ai/bulk-dictate-activities', {
       audio_data: audioData,
       mime_type: mimeType,
-    }, { timeout: 180000 });
+    }, { timeout: 300000 });
     return response.data;
   },
 
@@ -425,7 +425,7 @@ export const scanApi = {
       audio_data: audioData,
       mime_type: mimeType,
       duration_seconds: durationSeconds,
-    }, { timeout: 180000 });
+    }, { timeout: 300000 });
     return response.data;
   },
 
@@ -441,7 +441,7 @@ export const scanApi = {
     const response = await api.post('/ai/bulk-parse', {
       transcription,
       answers,
-    }, { timeout: 180000 });
+    }, { timeout: 300000 });
     return response.data;
   },
 
@@ -460,7 +460,7 @@ export const scanApi = {
 
     const response = await api.post('/ai/update-activity', formData, {
       headers: { 'Content-Type': null as unknown as string },
-      timeout: 180000,
+      timeout: 300000,
     });
     return response.data;
   },

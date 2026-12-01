@@ -118,7 +118,7 @@ export const interviewApi = {
     answers: Record<string, string>;
     report_date?: string;
   }): Promise<{ sections: ComposedSection[]; status: string; reason: string }> => {
-    const res = await api.post('/interview/compose', params, { timeout: 180000 });
+    const res = await api.post('/interview/compose', params, { timeout: 300000 });
     return res.data;
   },
 
@@ -133,7 +133,7 @@ export const interviewApi = {
     text?: string;
     report_date?: string;
   }): Promise<AnswerResult> => {
-    const res = await api.post('/interview/answer', params, { timeout: 180000 });
+    const res = await api.post('/interview/answer', params, { timeout: 300000 });
     return res.data;
   },
 };

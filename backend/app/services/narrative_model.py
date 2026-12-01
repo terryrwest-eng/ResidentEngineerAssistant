@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
 import app.core.config as app_config
 from app.services.summary_format import (
-    INSPECTOR_VOICE_RULES,
     clean_inspector_prose,
     shift_times,
     with_opening_times,
@@ -33,45 +34,130 @@ from app.services.summary_format import (
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_NARRATIVE_TIMEOUT_SECONDS: float = 90.0
+DEFAULT_NARRATIVE_TIMEOUT_SECONDS: float = 45.0
+PASS2_NARRATIVE_TIMEOUT_SECONDS: float = 25.0
+NARRATIVE_TIMEOUT_COOLDOWN_SECONDS: float = 60.0
+WARMUP_REQUEST_TIMEOUT_SECONDS: float = 120.0
 DEFAULT_MAX_OUTPUT_TOKENS: int = 8192
+
+# Explicit ChatML / Qwen / Llama stop markers so fine-tuned GGUF exports stop
+# immediately on end-of-turn instead of generating until read timeout.
+CHATML_STOP_SEQUENCES: list[str] = ["<|im_end|>", "<|endoftext|>", "<|im_start|>"]
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```[a-z]*\n?", re.IGNORECASE)
 
+_state_lock = threading.Lock()
+_timeout_cooldown_until: dict[tuple[str, str], float] = {}
+_warmup_in_flight: set[str] = set()
+
 
 # Anti-priming rule: zero parentheses inside prompt instructions.
+# Matches the exact compact ChatML system prompts `terry-inspector` was QLoRA-trained
+# on in `backend/scripts/build_inspector_dataset.py` so CPU prompt prefill runs in ~1s
+# instead of ~38s per activity on 8-vCPU Cloud Run.
+FINETUNE_REWRITE_SYSTEM_PROMPT: str = (
+    "You are a 20+ year Pipeline Construction Resident Engineer and Field Inspector "
+    "cleaning up rough field notes into direct, factual daily report bullets in your own "
+    "voice. Keep every station, measurement, quantity, company, name, time, and conformance "
+    "finding verbatim. Keep 'I' or direct active past-tense verbs for your own inspections, "
+    "walks, meetings, or contractor directions, and name the company or 'The crew' for crew "
+    "work. Output only • bullets ending with a period and zero parentheses anywhere."
+)
+
 SECOND_PASS_BULLET_SYSTEM_PROMPT: str = (
     "You are a 20+ year Pipeline Construction Resident Engineer rewriting draft "
-    "daily report bullets into your own direct, plain field-inspector voice.\n\n"
-    "HARD RULES:\n"
-    "1. Keep EVERY station number, measurement, quantity, pipe size, company name, "
-    "person name, reference number, time, and conformance finding verbatim. Never drop, "
-    "round, invent, or reorder facts.\n"
-    "2. Keep one • bullet per line ending with a period. Output ONLY the • bullets "
-    "with zero preamble or commentary.\n"
-    "3. Write zero parentheses anywhere in the output. Write counts once as plain digits "
-    "and work clauses into the sentence with commas.\n"
-    "4. When a bullet describes your own Resident Engineer site visit, walk, meeting, "
-    "inspection, or reminder to a contractor, keep 'I' or start with a direct active "
-    "past-tense verb such as 'Visited...', 'Met with...', 'Walked the site...'.\n\n"
-    + INSPECTOR_VOICE_RULES
+    "daily report bullets into your own direct, plain field-inspector voice. "
+    "Keep every station number, measurement, quantity, pipe size, company name, "
+    "person name, reference number, time, and conformance finding verbatim. "
+    "Keep 'I' or direct active past-tense verbs for your own site visits, walks, "
+    "meetings, or contractor reminders. Output only • bullets ending with a period "
+    "and write zero parentheses anywhere in the output."
 )
 
 SECOND_PASS_PROSE_SYSTEM_PROMPT: str = (
     "You are a 20+ year Pipeline Construction Resident Engineer rewriting draft "
-    "daily report prose into your own direct, plain field-inspector voice.\n\n"
-    "HARD RULES:\n"
-    "1. Keep EVERY location, street, station number, measurement, quantity, company name, "
-    "person name, time, and conformance finding verbatim. Never drop or invent facts.\n"
-    "2. Output ONLY the rewritten prose with zero preamble, headers, or commentary.\n"
-    "3. Write zero parentheses anywhere in the output. Write counts once as plain digits "
-    "and work clauses into the sentence with commas.\n"
-    "4. When a sentence describes your own Resident Engineer site visit, walk, meeting, "
-    "inspection, or reminder to a contractor, keep 'I' or start with a direct active "
-    "past-tense verb.\n\n"
-    + INSPECTOR_VOICE_RULES
+    "daily report prose into your own direct, plain field-inspector voice. "
+    "Keep every location, street, station number, measurement, quantity, company name, "
+    "person name, time, and conformance finding verbatim. Keep 'I' or direct active "
+    "past-tense verbs for your own site visits, walks, meetings, or contractor reminders. "
+    "Output only the rewritten prose with zero preamble and zero parentheses anywhere."
 )
+
+
+def reset_narrative_cooldowns() -> None:
+    """Clear timeout circuit-breaker state (used by tests and config reloads)."""
+    with _state_lock:
+        _timeout_cooldown_until.clear()
+
+
+def _service_root_url(api_base: str) -> str:
+    """Derive root origin `https://host[:port]/` for Cloud Run `/` warm-up checks."""
+    parts = urlsplit((api_base or "").strip())
+    if not parts.scheme or not parts.netloc:
+        return ""
+    return f"{parts.scheme}://{parts.netloc}/"
+
+
+def _is_local_host(api_base: str) -> bool:
+    host = (urlsplit((api_base or "").strip()).hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def warm_narrative_endpoint_async(where: str) -> None:
+    """
+    Wake a serverless narrative container (Cloud Run `--min-instances=0`) in the
+    background while audio transcription or Gemini Pass 1 is running.
+
+    Uses `GET /` on the service origin (never `/healthz`, which Google Front End
+    reserves with a 404). Skips localhost so local dev and unit tests never spawn
+    background network threads.
+    """
+    if not is_narrative_endpoint_configured():
+        return
+    base_url = app_config.NARRATIVE_API_BASE.strip()
+    if _is_local_host(base_url):
+        return
+    root_url = _service_root_url(base_url)
+    if not root_url:
+        return
+
+    with _state_lock:
+        if root_url in _warmup_in_flight:
+            return
+        _warmup_in_flight.add(root_url)
+
+    def _ping() -> None:
+        started = time.perf_counter()
+        try:
+            with httpx.Client(timeout=WARMUP_REQUEST_TIMEOUT_SECONDS) as http_client:
+                resp = http_client.get(root_url)
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            logger.info(
+                "[narrative-model:%s] Warm-up ping %s -> HTTP %d in %dms",
+                where,
+                root_url,
+                resp.status_code,
+                elapsed_ms,
+            )
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            logger.warning(
+                "[narrative-model:%s] Warm-up ping %s failed after %dms: %s",
+                where,
+                root_url,
+                elapsed_ms,
+                exc,
+            )
+        finally:
+            with _state_lock:
+                _warmup_in_flight.discard(root_url)
+
+    threading.Thread(
+        target=_ping,
+        name=f"narrative-warmup-{where}",
+        daemon=True,
+    ).start()
 
 
 def is_narrative_endpoint_configured() -> bool:
@@ -89,19 +175,36 @@ def call_narrative_endpoint(
     chat_history: list[dict[str, str]] | None = None,
     temperature: float = 0.1,
     max_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+    timeout_seconds: float = DEFAULT_NARRATIVE_TIMEOUT_SECONDS,
 ) -> str | None:
     """
     Call the configured OpenAI-compatible `/chat/completions` narrative model.
 
-    Returns the cleaned model text on success, or `None` when not configured
-    or when the endpoint errors/returns empty (after logging the failure reason
-    so callers can fall back to Gemini transparently).
+    Returns the cleaned model text on success, or `None` when not configured,
+    when cooling down after a recent timeout, or when the endpoint errors/returns
+    empty (after logging the failure reason so callers can fall back cleanly).
     """
     if not is_narrative_endpoint_configured():
         return None
 
     base_url = app_config.NARRATIVE_API_BASE.strip().rstrip("/")
     model_name = app_config.NARRATIVE_MODEL.strip()
+    cooldown_key = (base_url, model_name)
+
+    now_mono = time.monotonic()
+    with _state_lock:
+        until = _timeout_cooldown_until.get(cooldown_key, 0.0)
+        if until > now_mono:
+            remaining_s = int(until - now_mono)
+            logger.info(
+                "[narrative-model:%s] Skipping %s (model=%s) during timeout cooldown (%ds left)",
+                where,
+                base_url,
+                model_name,
+                remaining_s,
+            )
+            return None
+
     api_key = app_config.NARRATIVE_API_KEY.strip() or "ollama"
     url = f"{base_url}/chat/completions"
 
@@ -120,6 +223,7 @@ def call_narrative_endpoint(
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
+        "stop": CHATML_STOP_SEQUENCES,
     }
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -128,10 +232,28 @@ def call_narrative_endpoint(
 
     started = time.perf_counter()
     try:
-        with httpx.Client(timeout=DEFAULT_NARRATIVE_TIMEOUT_SECONDS) as http_client:
+        with httpx.Client(timeout=timeout_seconds) as http_client:
             resp = http_client.post(url, json=payload, headers=headers)
             resp.raise_for_status()
             body = resp.json()
+    except httpx.TimeoutException as exc:
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        with _state_lock:
+            _timeout_cooldown_until[cooldown_key] = (
+                time.monotonic() + NARRATIVE_TIMEOUT_COOLDOWN_SECONDS
+            )
+        logger.warning(
+            "[narrative-model:%s] Endpoint %s (model=%s) timed out after %dms (%s) — "
+            "tripping %ds cooldown and falling back to Gemini",
+            where,
+            url,
+            model_name,
+            elapsed_ms,
+            exc,
+            int(NARRATIVE_TIMEOUT_COOLDOWN_SECONDS),
+        )
+        warm_narrative_endpoint_async(f"{where}.cooldown")
+        return None
     except Exception as exc:
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         logger.warning(
@@ -145,6 +267,9 @@ def call_narrative_endpoint(
         return None
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
+    with _state_lock:
+        _timeout_cooldown_until.pop(cooldown_key, None)
+
     choices = body.get("choices") if isinstance(body, dict) else None
     if not isinstance(choices, list) or not choices:
         logger.warning(
@@ -194,7 +319,8 @@ def polish_inspector_prose_if_enabled(
     - When `NARRATIVE_MODEL` and `NARRATIVE_SECOND_PASS` are enabled, sends the
       narrative text through the dedicated open-source / fine-tuned model while
       preserving `Start Time:` / `End Time:` lines untouched.
-    - If the narrative endpoint is unset or fails, returns the cleaned Pass 1 text.
+    - If the narrative endpoint is unset, cooling down, or times out, returns
+      the cleaned Pass 1 text immediately without stalling the report.
     """
     base_clean = clean_inspector_prose(text, where)
     if not base_clean.strip():
@@ -223,6 +349,7 @@ def polish_inspector_prose_if_enabled(
         user_prompt=f"DRAFT FIELD TEXT TO REWRITE IN RESIDENT ENGINEER VOICE:\n{body_only}",
         where=f"{where}.pass2",
         temperature=0.1,
+        timeout_seconds=PASS2_NARRATIVE_TIMEOUT_SECONDS,
     )
     if not rewritten:
         return base_clean
