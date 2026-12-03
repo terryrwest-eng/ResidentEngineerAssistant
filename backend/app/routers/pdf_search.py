@@ -47,15 +47,9 @@ router = APIRouter(prefix="/api", tags=["pdf-search"], dependencies=[Depends(req
 
 
 def _get_gemini_client(model_name: str = GEMINI_MODEL_NAME):
-    """Initialize the Gemini client (matches ai.py pattern)."""
-    if not GEMINI_API_KEY:
-        raise HTTPException(status_code=500, detail="GEMINI_API_KEY not configured")
-    try:
-        from google import genai
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        return client, model_name
-    except ImportError:
-        raise HTTPException(status_code=500, detail="google-genai not installed")
+    """Initialize the Gemini client (resolves per-user encrypted key or server fallback)."""
+    from app.core.gemini_client import get_gemini_client
+    return get_gemini_client(model_name=model_name, as_http_exception=True)
 
 
 def _get_metadata_path(doc_id: str) -> str:

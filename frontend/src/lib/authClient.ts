@@ -17,14 +17,52 @@ import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios';
 
 const TOKEN_KEY = 'auth_token';
 const USER_KEY = 'auth_user';
+const WORKSPACE_KEY = 'active_workspace_id';
+
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  slug?: string;
+  owner_user_id: string;
+  project_number: string;
+  prime_contractor: string;
+  report_profile: string;
+  is_shared: boolean;
+  join_code?: string;
+  role: 'owner' | 'admin' | 'inspector' | 'viewer';
+  created_at?: string;
+  updated_at?: string;
+}
 
 export interface AuthUser {
   id: string;
   name: string;
+  initials?: string;
   email: string;
   role: 'user' | 'admin';
   is_approved: boolean;
+  has_gemini_key?: boolean;
+  active_workspace_id?: string;
+  active_workspace?: WorkspaceSummary;
+  onboarding_completed?: boolean;
   created_at?: string;
+}
+
+export interface SetupStateResponse {
+  needs_first_user: boolean;
+  signup_mode?: 'approval' | 'invite' | 'open';
+  requires_invite_code?: boolean;
+  requires_user_gemini_key?: boolean;
+}
+
+function notifyExtensionSync(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.postMessage({ type: 'PMWEB_EXT_FORCE_SYNC' }, window.location.origin);
+    }
+  } catch (e) {
+    console.debug('[auth] Extension sync postMessage skipped:', e);
+  }
 }
 
 // ── Session storage ──────────────────────────────────────────────────────────
@@ -35,6 +73,27 @@ export function getToken(): string | null {
   } catch {
     return null;
   }
+}
+
+export function getActiveWorkspaceId(): string | null {
+  try {
+    return localStorage.getItem(WORKSPACE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setActiveWorkspaceId(workspaceId: string | null): void {
+  try {
+    if (workspaceId) {
+      localStorage.setItem(WORKSPACE_KEY, workspaceId);
+    } else {
+      localStorage.removeItem(WORKSPACE_KEY);
+    }
+  } catch (e) {
+    console.warn('[auth] Could not persist active_workspace_id', e);
+  }
+  notifyExtensionSync();
 }
 
 export function getStoredUser(): AuthUser | null {
@@ -50,26 +109,44 @@ export function storeSession(token: string, user: AuthUser): void {
   try {
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, JSON.stringify(user));
+    if (user.active_workspace_id) {
+      localStorage.setItem(WORKSPACE_KEY, user.active_workspace_id);
+    }
   } catch (e) {
     console.warn('[auth] Could not persist the session', e);
   }
+  notifyExtensionSync();
+}
+
+export function updateStoredUser(user: AuthUser): void {
+  try {
+    localStorage.setItem(USER_KEY, JSON.stringify(user));
+    if (user.active_workspace_id) {
+      localStorage.setItem(WORKSPACE_KEY, user.active_workspace_id);
+    }
+  } catch (e) {
+    console.warn('[auth] Could not update stored user', e);
+  }
+  notifyExtensionSync();
 }
 
 export function clearSession(): void {
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
-  } catch {
-    /* nothing useful to do */
+    localStorage.removeItem(WORKSPACE_KEY);
+  } catch (e) {
+    console.warn('[auth] Could not clear session keys', e);
   }
   // Chat history is the one other thing keyed to a person rather than a report.
   // Leaving it behind would show the next person to sign in on this device the
   // previous one's conversation.
   try {
     localStorage.removeItem('reportAssistantChatHistory');
-  } catch {
-    /* nothing useful to do */
+  } catch (e) {
+    console.warn('[auth] Could not clear chat history', e);
   }
+  notifyExtensionSync();
 }
 
 // ── Reacting to the session ending ───────────────────────────────────────────
@@ -123,6 +200,10 @@ export function createAuthedClient(config: AxiosRequestConfig): AxiosInstance {
     if (token) {
       cfg.headers.Authorization = `Bearer ${token}`;
     }
+    const workspaceId = getActiveWorkspaceId();
+    if (workspaceId) {
+      cfg.headers['X-Workspace-Id'] = workspaceId;
+    }
     return cfg;
   });
 
@@ -161,14 +242,27 @@ export interface AuthResult {
 
 export const authApi = {
   /** Whether anybody has registered yet — decides which screen to show. */
-  setupState: async (): Promise<{ needs_first_user: boolean }> =>
+  setupState: async (): Promise<SetupStateResponse> =>
     (await authHttp.get('/setup-state')).data,
 
   login: async (email: string, password: string): Promise<AuthResult> =>
     (await authHttp.post('/login', { email, password })).data,
 
-  register: async (name: string, email: string, password: string): Promise<AuthResult> =>
-    (await authHttp.post('/register', { name, email, password })).data,
+  register: async (
+    name: string,
+    email: string,
+    password: string,
+    options?: { initials?: string; inviteCode?: string },
+  ): Promise<AuthResult> =>
+    (
+      await authHttp.post('/register', {
+        name,
+        email,
+        password,
+        initials: options?.initials || '',
+        invite_code: options?.inviteCode || '',
+      })
+    ).data,
 
   /**
    * A short-lived token for a download that cannot send headers.
@@ -186,8 +280,27 @@ export const authApi = {
 
   me: async (): Promise<AuthUser> => {
     const token = getToken();
+    const workspaceId = getActiveWorkspaceId();
     return (
-      await authHttp.get('/me', { headers: { Authorization: `Bearer ${token}` } })
+      await authHttp.get('/me', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(workspaceId ? { 'X-Workspace-Id': workspaceId } : {}),
+        },
+      })
+    ).data;
+  },
+
+  updateProfile: async (payload: {
+    name?: string;
+    initials?: string;
+    onboarding_completed?: boolean;
+  }): Promise<{ user: AuthUser }> => {
+    const token = getToken();
+    return (
+      await authHttp.put('/profile', payload, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
     ).data;
   },
 
@@ -238,6 +351,29 @@ export const authApi = {
     await authHttp.delete(`/users/${userId}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
+  },
+
+  getSignupConfig: async (): Promise<{ mode: 'approval' | 'invite' | 'open'; invite_code: string }> => {
+    const token = getToken();
+    return (
+      await authHttp.get('/signup-config', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    ).data;
+  },
+
+  updateSignupConfig: async (
+    mode: 'approval' | 'invite' | 'open',
+    inviteCode: string,
+  ): Promise<{ mode: 'approval' | 'invite' | 'open'; invite_code: string }> => {
+    const token = getToken();
+    return (
+      await authHttp.put(
+        '/signup-config',
+        { mode, invite_code: inviteCode },
+        { headers: { Authorization: `Bearer ${token}` } },
+      )
+    ).data;
   },
 };
 

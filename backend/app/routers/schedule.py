@@ -54,18 +54,9 @@ router = APIRouter(prefix="/api/schedule", tags=["schedule"], dependencies=[Depe
 # ============================================
 
 def _get_gemini_client(model_name: str = GEMINI_MODEL_NAME):
-    """Initialize the Gemini client on first use (matches ai.py pattern)."""
-    if not GEMINI_API_KEY:
-        raise HTTPException(status_code=500, detail="GEMINI_API_KEY not configured. Set it in .env")
-    try:
-        from google import genai
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        return client, model_name
-    except ImportError:
-        raise HTTPException(
-            status_code=500,
-            detail="google-genai package not installed. Run: pip install google-genai",
-        )
+    """Initialize the Gemini client (resolves per-user encrypted key or server fallback)."""
+    from app.core.gemini_client import get_gemini_client
+    return get_gemini_client(model_name=model_name, as_http_exception=True)
 
 
 def _gemini_call_with_retry(client: Any, model_name: str, max_retries: int = 3, **kwargs: Any) -> Any:

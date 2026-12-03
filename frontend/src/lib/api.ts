@@ -6,7 +6,8 @@
  */
 
 import { type AxiosInstance } from 'axios';
-import { authApi, BASE_URL, createAuthedClient } from '@/lib/authClient';
+import { authApi, BASE_URL, createAuthedClient, getActiveWorkspaceId } from '@/lib/authClient';
+import { saveBlobToWorkspaceFolder } from '@/lib/exportFolderStore';
 import type { Report } from '@/types';
 import { Capacitor } from '@capacitor/core';
 
@@ -117,6 +118,13 @@ export const reportApi = {
       : new Blob([response.data], {
           type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         });
+
+    // First try writing directly into the workspace's configured local folder
+    // if the inspector chose one in the Defaults Wizard or Settings.
+    const directSaved = await saveBlobToWorkspaceFolder(getActiveWorkspaceId(), filename, blob);
+    if (directSaved) {
+      return 'saved-to-chosen-folder';
+    }
 
     // Let the user choose where it goes, when the browser allows it.
     // An `a[download]` always dumps to the Downloads folder with no prompt,
@@ -338,7 +346,7 @@ export const scanApi = {
       { text, field_type: fieldType, project },
       // Rewriting into a numbered-section format is a full rewrite of the day,
       // not a line tidy, so it needs longer than the default.
-      { timeout: 180000 },
+      { timeout: 300000 },
     );
     return response.data;
   },
@@ -401,7 +409,7 @@ export const scanApi = {
     const response = await api.post('/ai/bulk-dictate-activities', {
       audio_data: audioData,
       mime_type: mimeType,
-    }, { timeout: 180000 });
+    }, { timeout: 300000 });
     return response.data;
   },
 
@@ -425,7 +433,7 @@ export const scanApi = {
       audio_data: audioData,
       mime_type: mimeType,
       duration_seconds: durationSeconds,
-    }, { timeout: 180000 });
+    }, { timeout: 300000 });
     return response.data;
   },
 
@@ -441,7 +449,7 @@ export const scanApi = {
     const response = await api.post('/ai/bulk-parse', {
       transcription,
       answers,
-    }, { timeout: 180000 });
+    }, { timeout: 300000 });
     return response.data;
   },
 
@@ -460,7 +468,7 @@ export const scanApi = {
 
     const response = await api.post('/ai/update-activity', formData, {
       headers: { 'Content-Type': null as unknown as string },
-      timeout: 180000,
+      timeout: 300000,
     });
     return response.data;
   },
@@ -793,5 +801,209 @@ export const backfillApi = {
     `${BASE_URL}/api/backfill/${batchId}/export.zip`,
 };
 
+// ============================================
+// TASKS, TO-DO & AI MEETING NOTE-TAKER
+// ============================================
+
+export const tasksApi = {
+  /** List all tasks (with optional status or scheduled_date filter) */
+  list: async (params?: { status?: string; scheduled_date?: string }) => {
+    console.debug('[API] tasksApi.list:', params);
+    const res = await api.get('/tasks', { params });
+    return res.data as { tasks: import('@/types').TaskItem[]; count: number };
+  },
+
+  /** Get a single task by ID */
+  get: async (taskId: string) => {
+    console.debug('[API] tasksApi.get:', taskId);
+    const res = await api.get(`/tasks/${taskId}`);
+    return res.data as import('@/types').TaskItem;
+  },
+
+  /** Create a new task or scheduled meeting */
+  create: async (payload: {
+    title: string;
+    category?: string;
+    scheduled_date?: string;
+    scheduled_time?: string;
+    notify_enabled?: boolean;
+    notify_minutes_before?: number;
+    manual_notes?: string;
+  }) => {
+    console.debug('[API] tasksApi.create:', payload);
+    const res = await api.post('/tasks', payload);
+    return res.data as import('@/types').TaskItem;
+  },
+
+  /** Update a task */
+  update: async (taskId: string, payload: Record<string, unknown>) => {
+    console.debug('[API] tasksApi.update:', taskId, payload);
+    const res = await api.put(`/tasks/${taskId}`, payload);
+    return res.data as import('@/types').TaskItem;
+  },
+
+  /** Delete a task */
+  delete: async (taskId: string) => {
+    console.debug('[API] tasksApi.delete:', taskId);
+    const res = await api.delete(`/tasks/${taskId}`);
+    return res.data as { deleted: boolean; id: string };
+  },
+
+  /**
+   * Process up to 2 hours of meeting audio and/or manual notes with AI.
+   * Generates Part 1 (Structured Notes + Checklist) and Part 2 (Formatted Daily Report Activity)
+   * and automatically sends Part 2 to that day's daily report.
+   */
+  processMeeting: async (
+    taskId: string,
+    params: {
+      audioBlob?: Blob | null;
+      audioFilename?: string;
+      manualNotes?: string;
+      audioDurationSeconds?: number;
+      autoSendToReport?: boolean;
+    },
+  ) => {
+    console.debug('[API] tasksApi.processMeeting:', taskId, {
+      hasAudio: Boolean(params.audioBlob),
+      audioSize: params.audioBlob?.size,
+      duration: params.audioDurationSeconds,
+      autoSend: params.autoSendToReport,
+    });
+    const form = new FormData();
+    if (params.audioBlob) {
+      form.append('audio', params.audioBlob, params.audioFilename || 'meeting_recording.webm');
+    }
+    form.append('manual_notes', params.manualNotes || '');
+    form.append('audio_duration_seconds', String(params.audioDurationSeconds || 0));
+    form.append('auto_send_to_report', String(params.autoSendToReport !== false));
+
+    const res = await api.post(`/tasks/${taskId}/process-meeting`, form, {
+      headers: { 'Content-Type': null as unknown as string },
+      timeout: 600_000, // 10 min for up to 2-hour audio upload + 2-pass Gemini processing
+    });
+    return res.data as {
+      task: import('@/types').TaskItem;
+      report_result: {
+        report_id: string;
+        report_date: string;
+        activity_id: string;
+        created_new_report: boolean;
+      } | null;
+    };
+  },
+
+  /** Send (or update) the task's formatted activity in that day's daily report */
+  sendToReport: async (
+    taskId: string,
+    payload?: {
+      report_date?: string;
+      work_area?: string;
+      stations?: string;
+      summary?: string;
+    },
+  ) => {
+    console.debug('[API] tasksApi.sendToReport:', taskId, payload);
+    const res = await api.post(`/tasks/${taskId}/send-to-report`, payload || {});
+    return res.data as {
+      report_id: string;
+      report_date: string;
+      activity_id: string;
+      created_new_report: boolean;
+      task: import('@/types').TaskItem;
+    };
+  },
+};
+
+// ============================================
+// EMAIL ASSISTANT & CONNECTION
+// ============================================
+
+export const emailApi = {
+  /** Generate or refine an email using AI (from task/meeting, daily report, or custom prompt) */
+  generate: async (params: {
+    prompt?: string;
+    source_type?: 'custom' | 'task' | 'report';
+    task_id?: string;
+    report_id?: string;
+    report_date?: string;
+    to?: string;
+    cc?: string;
+    tone?: 'direct' | 'formal' | 'brief';
+    existing_subject?: string;
+    existing_body?: string;
+  }) => {
+    console.debug('[API] emailApi.generate:', params);
+    const res = await api.post('/email/generate', params);
+    return res.data as { subject: string; body: string };
+  },
+
+  /** List saved email drafts */
+  listDrafts: async () => {
+    const res = await api.get('/email/drafts');
+    return res.data as { drafts: import('@/types').EmailDraft[]; count: number };
+  },
+
+  /** Save or update an email draft */
+  saveDraft: async (draft: Partial<import('@/types').EmailDraft>) => {
+    const res = await api.post('/email/drafts', draft);
+    return res.data as import('@/types').EmailDraft;
+  },
+
+  /** Delete an email draft */
+  deleteDraft: async (draftId: string) => {
+    const res = await api.delete(`/email/drafts/${draftId}`);
+    return res.data as { deleted: boolean; id: string };
+  },
+
+  /** List saved email contacts */
+  listContacts: async () => {
+    const res = await api.get('/email/contacts');
+    return res.data as { contacts: import('@/types').EmailContact[] };
+  },
+
+  /** Save email contacts */
+  saveContacts: async (contacts: import('@/types').EmailContact[]) => {
+    const res = await api.put('/email/contacts', contacts);
+    return res.data as { contacts: import('@/types').EmailContact[] };
+  },
+
+  /** Download an RFC-5322 .eml draft with X-Unsent: 1 (opens directly in Outlook Desktop as an editable compose window) */
+  exportEml: async (params: { to: string; cc?: string; subject: string; body: string }) => {
+    console.debug('[API] emailApi.exportEml:', params.subject);
+    const res = await api.post('/email/export-eml', params, {
+      responseType: 'blob',
+    });
+    const blob = new Blob([res.data], { type: 'message/rfc822' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeSubj = (params.subject || 'email_draft').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40) || 'email_draft';
+    link.href = url;
+    link.download = `${safeSubj}.eml`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
+
+  /** Send email directly via SMTP if configured */
+  sendSmtp: async (params: {
+    to: string;
+    cc?: string;
+    subject: string;
+    body: string;
+    smtp_host?: string;
+    smtp_port?: number;
+    smtp_user?: string;
+    smtp_password?: string;
+    from_email?: string;
+  }) => {
+    console.debug('[API] emailApi.sendSmtp:', params.to, params.subject);
+    const res = await api.post('/email/send-smtp', params);
+    return res.data as { sent: boolean; to: string };
+  },
+};
+
 export default api;
+
 

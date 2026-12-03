@@ -23,6 +23,7 @@ from app.services.word import (
     build_report_filename,
 )
 from app.services.reports import get_report
+from app.services.pmweb_mappings import split_work_area
 
 logger = logging.getLogger(__name__)
 from app.core.auth import require_user_or_download_token
@@ -41,7 +42,10 @@ router = APIRouter(prefix="/api/export", tags=["export"], dependencies=[Depends(
 
 
 @router.get("/{report_id}/word")
-async def download_word_report(report_id: str):
+async def download_word_report(
+    report_id: str,
+    user: dict = Depends(require_user_or_download_token),
+):
     """
     Generate and stream a Word .docx for the given report.
     Returns Content-Disposition: attachment so the browser downloads it.
@@ -56,17 +60,25 @@ async def download_word_report(report_id: str):
         logger.exception(f"Word generation failed for report {report_id}")
         raise HTTPException(status_code=500, detail="Failed to generate Word document")
 
-    # Filename follows the project's existing filing convention:
-    #   Morena Conveyance North - Daily-TW-07-28-2026.docx
-    # The backend owns this so the browser download, the desktop auto-save and
-    # the batch export cannot drift apart.
     from app.routers.settings import _load as _load_settings
 
     try:
-        prefix = (_load_settings() or {}).get("word_filename_prefix", "")
+        cfg = _load_settings() or {}
     except Exception:
-        prefix = ""
-    filename = build_report_filename(report, prefix)
+        cfg = {}
+
+    prefix = str(cfg.get("word_filename_prefix") or "")
+    fmt = str(cfg.get("filename_format") or "")
+    initials = (
+        str(cfg.get("inspector_initials") or "").strip()
+        or str((user or {}).get("initials") or "").strip()
+    )
+    filename = build_report_filename(
+        report,
+        prefix=prefix,
+        filename_format=fmt,
+        initials=initials,
+    )
 
     return StreamingResponse(
         doc_bytes,
@@ -233,11 +245,7 @@ async def get_pmweb_full(report_id: str):
     company_aliases = {"OHLA": "OHL NA", "ohla": "OHL NA", "Ohla": "OHL NA"}
     activities_rows = []
     for act in report.get("activities", []):
-        work_area = act.get("work_area", "")
-        parts = [p.strip() for p in work_area.split(" - ")]
-        location = parts[0] if len(parts) >= 1 else work_area
-        company = parts[1] if len(parts) >= 2 else ""
-        title = parts[2] if len(parts) >= 3 else ""
+        location, company, title = split_work_area(act)
         company = company_aliases.get(company, company)
 
         # Sum ALL hours (manpower + equipment) across all resource tables

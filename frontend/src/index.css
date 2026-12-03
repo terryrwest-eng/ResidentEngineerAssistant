@@ -2,67 +2,70 @@
 @import "tailwindcss";
 
 /* ============================================
-   DAILY REPORTER V3 — FLAT 2.0 DESIGN SYSTEM
+   DAILY REPORTER V3 — DIETER RAMS / BRAUN INDUSTRIAL
    ============================================
-   Light theme. Clean minimalism. Generous whitespace.
-   60% white/light gray, 30% slate, 10% blue accent.
+   Matte warm-stone & anodized-gray chassis surfaces,
+   alabaster ceramic work plates, 1px machined seams,
+   international-orange triggers, signal-green beacons,
+   and tabular monospace instrument typography.
    ============================================ */
 
 /* --- Design Tokens --- */
 :root {
-  /* Primary palette
-     Warm paper rather than another cool grey. #F5F2EC against a #FFFFFF card
-     is a real edge you can see; #FAFBFC against #FFFFFF was not. */
-  --color-bg: #F5F2EC;
-  --color-surface: #FFFFFF;
-  --color-surface-hover: #EDE9E1;
-  --color-surface-active: #E4DFD5;
+  /* Chassis & Plate Surfaces (60% warm stone / 30% ceramic / 10% international orange) */
+  --chassis-bg: #E5E1D6;
+  --chassis-rail: #DFDBD0;
+  --chassis-seam: #C6C1B5;
+  --bevel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
 
-  /* Text hierarchy */
-  --color-text-primary: #1A1D23;
-  --color-text-secondary: #5A6170;
-  --color-text-tertiary: #8B92A0;
-  --color-text-placeholder: #B0B7C3;
+  --color-bg: #ECE9E0;
+  --color-surface: #FAF9F5;
+  --color-surface-hover: #F0EDE3;
+  --color-surface-active: #E4E0D4;
 
-  /* Accent — muted professional blue */
-  --color-accent: #C2610A;
-  --color-accent-hover: #A34F06;
-  --color-accent-light: #FDF3E3;
+  /* Text hierarchy — crisp charcoal & anodized graphite */
+  --color-text-primary: #161719;
+  --color-text-secondary: #494D54;
+  --color-text-tertiary: #737882;
+  --color-text-placeholder: #9CA1AA;
+
+  /* International Orange — Braun / Rams primary action trigger */
+  --color-accent: #EA580C;
+  --color-accent-hover: #C2410C;
+  --color-accent-light: #FFF3EC;
   --color-accent-text: #FFFFFF;
 
-  /* Status colors */
-  --color-success: #22A06B;
-  --color-success-light: #E3FCEF;
-  --color-warning: #E2880A;
-  --color-warning-light: #FFF7E6;
-  --color-danger: #DE350B;
-  --color-danger-light: #FFEBE6;
-  --color-info: #0065FF;
-  --color-info-light: #E6F0FF;
+  /* Signal LEDs & Status colors */
+  --signal-green: #16A34A;
+  --color-success: #15803D;
+  --color-success-light: #E8F8EE;
+  --color-warning: #D97706;
+  --color-warning-light: #FEF5E7;
+  --color-danger: #DC2626;
+  --color-danger-light: #FEECEB;
+  --color-info: #1D4ED8;
+  --color-info-light: #EBF1FF;
 
-  /* Status borders — the outline on a tinted status box. Previously hardcoded
-     (#FECACA, #BBF7D0, #FCD34D, #BFDBFE) in a dozen components, which is what
-     made those boxes glow white in dark mode. */
-  --color-success-border: #BBF7D0;
-  --color-warning-border: #FCD34D;
+  /* Status borders */
+  --color-success-border: #A7F3D0;
+  --color-warning-border: #FDE68A;
   --color-danger-border: #FECACA;
   --color-info-border: #BFDBFE;
 
-  /* AI features are purple throughout the app — a distinct meaning, not the
-     primary accent, so it gets its own token rather than collapsing into it. */
-  --color-ai: #7C3AED;
-  --color-ai-light: #F3EEFF;
+  /* AI instrument channel — anodized cobalt-slate */
+  --color-ai: #334155;
+  --color-ai-light: #EEF1F5;
 
-  /* Borders & shadows */
-  --color-border: #E1E4E8;
-  --color-border-hover: #CCD0D5;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.06);
-  --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.08);
-  --shadow-focus: 0 0 0 3px rgba(194, 97, 10, 0.22);
+  /* Machined 1px borders & tactile elevation */
+  --color-border: #CECAC0;
+  --color-border-hover: #B2AEA2;
+  --shadow-sm: 0 1px 2px rgba(20, 20, 18, 0.06);
+  --shadow-md: 0 3px 10px rgba(20, 20, 18, 0.08);
+  --shadow-lg: 0 10px 28px rgba(20, 20, 18, 0.14);
+  --shadow-focus: 0 0 0 2px rgba(234, 88, 12, 0.28);
 
-  /* Radius */
-  --radius-sm: 2px;
+  /* Industrial machined radii */
+  --radius-sm: 3px;
   --radius-md: 4px;
   --radius-lg: 6px;
   --radius-full: 9999px;
@@ -82,61 +85,54 @@
   color-scheme: light;
 }
 
-/* --- Dark theme ---
-   Applied by setting data-theme="dark" on <html> (see lib/theme.ts). The switch
-   offers Light / Dark / Auto and defaults to Light — the app never forces a
-   theme on anyone.
-
-   WHY THIS EXISTS: shifts run to 8:30 PM and later. A #FAFBFC screen held up in
-   the dark is glare, and glare on a phone in the field is a real problem, not a
-   preference. Every token below maps one-for-one to the light set above, so
-   components that use the vars need no changes.
-
-   Not pure black: #12151A keeps a little warmth and stops the OLED smearing you
-   get from #000 when scrolling. Text tops out at #E6E9EF rather than #FFF
-   because full-white on near-black haloes. */
+/* --- Night-Shift Obsidian Chassis ---
+   Low-glare dark anodized aluminum chassis for night-shift field work. */
 :root[data-theme="dark"] {
-  --color-bg: #0E1013;
-  --color-surface: #16191E;
-  --color-surface-hover: #1E2229;
-  --color-surface-active: #272C34;
+  --chassis-bg: #0F1114;
+  --chassis-rail: #14171B;
+  --chassis-seam: #262B33;
+  --bevel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 
-  --color-text-primary: #E6E9EF;
-  --color-text-secondary: #A8B0BD;
-  --color-text-tertiary: #78808E;
-  --color-text-placeholder: #5A6270;
+  --color-bg: #121418;
+  --color-surface: #1A1D23;
+  --color-surface-hover: #22262E;
+  --color-surface-active: #2A2F39;
 
-  /* Accent lifts on dark — #3B6FE0 fails contrast against #12151A */
-  --color-accent: #F59E0B;
-  --color-accent-hover: #FBBF24;
-  --color-accent-light: #2A1E0C;
+  --color-text-primary: #ECEEF2;
+  --color-text-secondary: #A4ABB8;
+  --color-text-tertiary: #747C8A;
+  --color-text-placeholder: #555D6B;
+
+  --color-accent: #F97316;
+  --color-accent-hover: #FB923C;
+  --color-accent-light: #2B190D;
   --color-accent-text: #FFFFFF;
 
-  --color-success: #3DCA8E;
-  --color-success-light: #12301F;
-  --color-warning: #F5A524;
-  --color-warning-light: #33260A;
-  --color-danger: #F87462;
-  --color-danger-light: #3A1512;
-  --color-info: #4C9AFF;
-  --color-info-light: #10233F;
+  --signal-green: #22C55E;
+  --color-success: #22C55E;
+  --color-success-light: #102A1B;
+  --color-warning: #F59E0B;
+  --color-warning-light: #2E2109;
+  --color-danger: #F87171;
+  --color-danger-light: #351414;
+  --color-info: #60A5FA;
+  --color-info-light: #11233D;
 
-  --color-success-border: #1E5C42;
+  --color-success-border: #1E5C3A;
   --color-warning-border: #6B4E10;
   --color-danger-border: #6E2A25;
   --color-info-border: #22436E;
 
-  --color-ai: #A78BFA;
-  --color-ai-light: #241C3D;
+  --color-ai: #94A3B8;
+  --color-ai-light: #1E242E;
 
-  --color-border: #2A303A;
-  --color-border-hover: #3A424F;
+  --color-border: #2B303A;
+  --color-border-hover: #3C4350;
 
-  /* Shadows carry less on a dark surface — lean on borders instead */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.55);
-  --shadow-focus: 0 0 0 3px rgba(245, 158, 11, 0.3);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.62);
+  --shadow-focus: 0 0 0 2px rgba(249, 115, 22, 0.35);
 
   color-scheme: dark;
 }
@@ -906,13 +902,16 @@ p {
   border-color: var(--color-accent-hover);
 }
 
-.btn-secondary {
+.btn-secondary,
+.btn-outline {
   background: var(--color-surface);
   color: var(--color-text-primary);
   border-color: var(--color-border);
+  box-shadow: var(--bevel-highlight);
 }
 
-.btn-secondary:hover:not(:disabled) {
+.btn-secondary:hover:not(:disabled),
+.btn-outline:hover:not(:disabled) {
   background: var(--color-surface-hover);
   border-color: var(--color-border-hover);
 }
@@ -1069,14 +1068,18 @@ p {
   color: var(--color-info);
 }
 
-.badge-success {
+.badge-success,
+.badge-submitted {
   background: var(--color-success-light);
   color: var(--color-success);
+  border: 1px solid var(--color-success-border);
 }
 
-.badge-warning {
+.badge-warning,
+.badge-draft {
   background: var(--color-warning-light);
   color: var(--color-warning);
+  border: 1px solid var(--color-warning-border);
 }
 
 .badge-danger {
@@ -1561,6 +1564,536 @@ p {
 @media (min-width: 1200px) {
   .app-content {
     max-width: 1100px;
+  }
+}
+
+/* ============================================================================
+   THREE-PANE BRAUN / DIETER RAMS WORKBENCH SHELL
+   ============================================================================
+   Left Anodized Chassis Rail (256px) + Center Instrument Stage + Right Live
+   Telemetry & Spec Inspector (296px). Collapses cleanly to a gloved-hand mobile
+   bar + 5-slot instrument dock below 1024px.
+   ============================================================================ */
+
+.wb-shell {
+  display: grid;
+  grid-template-columns: 256px minmax(0, 1fr) 296px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+}
+
+.wb-shell.is-inspector-collapsed {
+  grid-template-columns: 256px minmax(0, 1fr);
+}
+
+/* --- Left Anodized Chassis Rail --- */
+.wb-rail {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--chassis-rail);
+  border-right: 1px solid var(--chassis-seam);
+  box-shadow: var(--bevel-highlight);
+  overflow-y: auto;
+  z-index: 35;
+}
+
+.wb-nameplate {
+  padding: 16px 16px 14px;
+  border-bottom: 1px solid var(--chassis-seam);
+  background: var(--chassis-bg);
+}
+
+.wb-model-code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+
+.wb-brand-title {
+  margin-top: 4px;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
+}
+
+/* --- Workspace Switcher Module --- */
+.wb-ws-box {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--chassis-seam);
+  background: var(--color-surface);
+}
+
+.wb-micro-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+  margin-bottom: 6px;
+}
+
+.wb-ws-select {
+  width: 100%;
+  padding: 8px 28px 8px 10px;
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight);
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23737882' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+}
+
+.wb-ws-select:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-focus);
+}
+
+.wb-ws-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.wb-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+  background: var(--chassis-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--bevel-highlight);
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.wb-chip-btn:hover {
+  color: var(--color-text-primary);
+  border-color: var(--color-border-hover);
+  background: var(--color-surface-hover);
+}
+
+/* --- Numbered Instrument Navigation --- */
+.wb-nav {
+  flex: 1;
+  padding: 10px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wb-nav-group-label {
+  padding: 10px 8px 4px;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+
+.wb-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.wb-nav-item:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text-primary);
+}
+
+.wb-nav-item.is-active {
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-sm), var(--bevel-highlight);
+}
+
+.wb-nav-index {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+  min-width: 18px;
+}
+
+.wb-nav-item.is-active .wb-nav-index {
+  color: var(--color-accent);
+}
+
+.wb-trigger-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  margin: 4px 0 6px;
+  background: var(--color-accent);
+  color: #FFFFFF;
+  border: 1px solid var(--color-accent-hover);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 3px rgba(0, 0, 0, 0.16);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.12s ease, transform 0.08s ease;
+}
+
+.wb-trigger-btn:hover {
+  background: var(--color-accent-hover);
+}
+
+.wb-trigger-btn:active {
+  transform: translateY(1px);
+}
+
+/* --- Chassis Footer & Physical Rocker --- */
+.wb-rail-footer {
+  padding: 12px 14px;
+  border-top: 1px solid var(--chassis-seam);
+  background: var(--chassis-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-led-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  color: var(--color-text-secondary);
+}
+
+.wb-led {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-text-placeholder);
+  flex-shrink: 0;
+}
+
+.wb-led.is-ok {
+  background: var(--signal-green);
+  box-shadow: 0 0 6px rgba(22, 163, 74, 0.55);
+}
+
+.wb-led.is-warn {
+  background: var(--color-warning);
+  box-shadow: 0 0 6px rgba(217, 119, 6, 0.45);
+}
+
+.wb-led.is-err {
+  background: var(--color-danger);
+}
+
+.wb-rocker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.wb-rocker button {
+  padding: 5px 6px;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.wb-rocker button.is-selected {
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+/* --- Center Instrument Stage --- */
+.wb-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100dvh;
+}
+
+.wb-stage-bar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 50px;
+  padding: 0 28px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.wb-stage-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 28px 32px 56px;
+}
+
+/* --- Right Live Telemetry & Inspector Dock --- */
+.wb-inspector {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--chassis-rail);
+  border-left: 1px solid var(--chassis-seam);
+  overflow-y: auto;
+  padding: 16px;
+  gap: 14px;
+}
+
+.wb-plate {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm), var(--bevel-highlight);
+  padding: 14px;
+}
+
+.wb-readout-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.wb-readout {
+  padding: 10px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.wb-readout-val {
+  font-family: var(--font-mono);
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  color: var(--color-text-primary);
+}
+
+.wb-readout-val.is-accent {
+  color: var(--color-accent);
+}
+
+.wb-readout-lbl {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+
+.wb-spec-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.75rem;
+}
+
+.wb-spec-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.wb-spec-key {
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.wb-spec-val {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--color-text-primary);
+  text-align: right;
+  word-break: break-word;
+}
+
+/* --- Mobile Bar & Dock (< 1024px) --- */
+.wb-mobile-bar {
+  display: none;
+}
+
+.wb-mobile-dock {
+  display: none;
+}
+
+@media (max-width: 1279px) {
+  .wb-shell {
+    grid-template-columns: 244px minmax(0, 1fr);
+  }
+  .wb-inspector {
+    display: none;
+  }
+}
+
+@media (max-width: 1023px) {
+  .wb-shell,
+  .wb-shell.is-inspector-collapsed {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wb-rail,
+  .wb-stage-bar,
+  .wb-inspector {
+    display: none !important;
+  }
+
+  .wb-mobile-bar {
+    position: sticky;
+    top: 0;
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--chassis-bg);
+    border-bottom: 1px solid var(--chassis-seam);
+  }
+
+  .wb-stage-main {
+    padding: 16px 14px calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .wb-mobile-dock {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    height: calc(64px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 6px env(safe-area-inset-bottom, 0px);
+    background: var(--chassis-bg);
+    border-top: 1px solid var(--chassis-seam);
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.08);
+  }
+
+  .wb-dock-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 52px;
+    border: none;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-mono);
+    font-size: 0.6rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  .wb-dock-btn.is-active {
+    color: var(--color-accent);
+  }
+
+  .wb-dock-trigger {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 48px;
+    margin: 0 4px;
+    background: var(--color-accent);
+    color: #FFFFFF;
+    border: 1px solid var(--color-accent-hover);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    cursor: pointer;
   }
 }
 

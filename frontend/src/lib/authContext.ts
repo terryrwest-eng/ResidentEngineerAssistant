@@ -14,7 +14,13 @@ export interface AuthState {
   /** True until the stored session has been checked against the server. */
   isLoading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<AuthResult>;
+  register: (
+    name: string,
+    email: string,
+    password: string,
+    options?: { initials?: string; inviteCode?: string },
+  ) => Promise<AuthResult>;
+  refreshUser: () => Promise<AuthUser | null>;
   signOut: () => void;
 }
 

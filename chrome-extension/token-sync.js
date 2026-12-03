@@ -1,82 +1,109 @@
-// Daily Reporter — token sync
+// Daily Reporter — token & workspace origin sync
 //
-// Runs on the app's own pages and copies the session token the app already
-// holds into the extension's storage, so the popup never has to be given one by
-// hand.
-//
-// WHY this and not a paste box: the token the user would paste IS this value,
-// read off the same page. Pasting adds a manual step, goes stale silently 30
-// days later, and puts a credential on the clipboard. Reading it here keeps one
-// source of truth and repairs itself — sign in again and the extension follows.
-//
-// The paste box in the popup is deliberately left in place as the fallback for
-// the case this cannot cover: using the phone app instead of the web app, where
-// there is no desktop page for this script to read.
+// Runs on the app's own pages and copies the session token and live app origin
+// into the extension's storage, so the popup and PMWeb side panel never have to
+// be configured by hand. Also answers PMWEB_EXT_PING from the app's Extension
+// Hub page so the app can verify live installation & pairing status.
 
 (function syncToken() {
-    // Same key the app writes — see the auth module's `auth_token` constant.
     const TOKEN_KEY = 'auth_token';
+    const WORKSPACE_KEY = 'active_workspace_id';
 
-    /** localStorage throws in some privacy modes; a failure here must not break the page. */
-    function readToken() {
+    function readKey(k) {
         try {
-            return localStorage.getItem(TOKEN_KEY) || '';
+            return localStorage.getItem(k) || '';
         } catch (e) {
             return '';
         }
     }
 
-    /**
-     * Only write when the value actually changed. chrome.storage.local.set
-     * fires change events, and this runs on every page load of the app.
-     */
-    function push(token) {
-        if (!token) return;
-        chrome.storage.local.get(['apiToken'], (stored) => {
-            if (stored.apiToken === token) return;
-            chrome.storage.local.set({ apiToken: token }, () => {
-                console.log('[token-sync] Extension token updated from the app session');
-            });
-        });
+    function currentOrigin() {
+        try {
+            return window.location.origin || '';
+        } catch (e) {
+            return '';
+        }
     }
 
-    /** Signing out clears the token — carry that across too, rather than leaving a dead one behind. */
-    function clearIfSignedOut(token) {
-        if (token) return;
-        chrome.storage.local.get(['apiToken'], (stored) => {
-            if (!stored.apiToken) return;
-            chrome.storage.local.remove(['apiToken'], () => {
-                console.log('[token-sync] App signed out — cleared the extension token');
-            });
-        });
+    function notifyPagePaired(hasToken) {
+        try {
+            window.postMessage(
+                {
+                    type: 'PMWEB_EXT_STATUS',
+                    installed: true,
+                    paired: Boolean(hasToken),
+                    origin: currentOrigin(),
+                },
+                window.location.origin
+            );
+        } catch (e) {
+            // ignore
+        }
     }
 
     function sync() {
-        const token = readToken();
-        if (token) push(token);
-        else clearIfSignedOut(token);
+        const token = readKey(TOKEN_KEY);
+        const wsId = readKey(WORKSPACE_KEY);
+        const origin = currentOrigin();
+
+        chrome.storage.local.get(['apiToken', 'apiBase', 'activeWorkspaceId'], (stored) => {
+            const updates = {};
+            if (origin && stored.apiBase !== origin) {
+                updates.apiBase = origin;
+            }
+            if (wsId && stored.activeWorkspaceId !== wsId) {
+                updates.activeWorkspaceId = wsId;
+            }
+            if (token) {
+                if (stored.apiToken !== token) {
+                    updates.apiToken = token;
+                }
+                if (Object.keys(updates).length > 0) {
+                    chrome.storage.local.set(updates, () => {
+                        console.log('[token-sync] Synced app session & workspace to extension');
+                        notifyPagePaired(true);
+                    });
+                } else {
+                    notifyPagePaired(true);
+                }
+            } else {
+                if (Object.keys(updates).length > 0) {
+                    chrome.storage.local.set(updates);
+                }
+                if (stored.apiToken) {
+                    chrome.storage.local.remove(['apiToken'], () => {
+                        console.log('[token-sync] App signed out — cleared extension token');
+                        notifyPagePaired(false);
+                    });
+                } else {
+                    notifyPagePaired(false);
+                }
+            }
+        });
     }
 
     sync();
 
-    // The app is a single-page app: signing in swaps the token without a page
-    // load, so a one-shot read at document_idle would miss it. `storage` only
-    // fires for OTHER tabs, so poll this one — cheap, and it stops after the
-    // token settles.
-    let lastSeen = readToken();
+    let lastSeen = readKey(TOKEN_KEY) + '|' + readKey(WORKSPACE_KEY);
     let ticks = 0;
-    const MAX_TICKS = 60;          // ~2 minutes at 2s, then give up
+    const MAX_TICKS = 60;
     const timer = setInterval(() => {
-        const token = readToken();
-        if (token !== lastSeen) {
-            lastSeen = token;
+        const cur = readKey(TOKEN_KEY) + '|' + readKey(WORKSPACE_KEY);
+        if (cur !== lastSeen) {
+            lastSeen = cur;
             sync();
         }
         if (++ticks >= MAX_TICKS) clearInterval(timer);
     }, 2000);
 
-    // Another tab signing in or out should land here immediately.
     window.addEventListener('storage', (e) => {
-        if (e.key === TOKEN_KEY) sync();
+        if (e.key === TOKEN_KEY || e.key === WORKSPACE_KEY) sync();
+    });
+
+    window.addEventListener('message', (e) => {
+        if (e.source !== window || !e.data) return;
+        if (e.data.type === 'PMWEB_EXT_PING' || e.data.type === 'PMWEB_EXT_FORCE_SYNC') {
+            sync();
+        }
     });
 })();

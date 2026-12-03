@@ -109,6 +109,15 @@
     Checking connection...
   </div>
 
+  <!-- Active Account & Project Workspace Switcher -->
+  <div id="workspaceBox" style="display:none; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px;">
+    <div id="userReadout" style="font-size: 11px; color: rgba(255,255,255,0.65); margin-bottom: 4px;">Signed in</div>
+    <div style="display:flex; align-items:center; gap:6px;">
+      <label for="workspaceSelect" style="font-size:11px; font-weight:600; color:#f97316; white-space:nowrap;">Workspace:</label>
+      <select id="workspaceSelect" style="flex:1; min-width:0; padding:5px 7px; border-radius:6px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.35); color:#fff; font-size:12px; font-weight:600;"></select>
+    </div>
+  </div>
+
   <!-- The side panel on PMWeb pages does everything this popup does, inside
        the page itself, where Claude in Chrome can reach it. Closing it hides
        it completely; this button and Alt+Shift+P bring it back. -->
@@ -259,6 +268,13 @@
     <button id="autoFillBtn" class="btn btn-primary" style="background: linear-gradient(135deg, #a78bfa 0%, #667eea 50%, #764ba2 100%); font-size: 15px; padding: 14px;" disabled>
       🚀 Auto-Fill Everything
     </button>
+
+    <button id="submitAllDraftsBtn" class="btn btn-primary" style="margin-top: 6px; background: linear-gradient(135deg, #10b981 0%, #059669 100%); font-size: 14px; padding: 12px;">
+      ✅ Submit All Draft Reports
+    </button>
+    <button id="submitSingleDraftBtn" class="btn btn-secondary" style="margin-bottom: 0; font-size: 12.5px; padding: 9px;">
+      📤 Submit This Draft Report
+    </button>
   </div>
 
   <!-- ═══════ INDIVIDUAL CONTROLS (Fallback) ═══════ -->
@@ -304,6 +320,7 @@
 
       <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.1);">
         <button id="clearBtn" class="btn btn-danger">🗑️ Clear All Data</button>
+        <button id="deleteRecordBtn" class="btn btn-danger">🗑️ Delete PMWeb Record (Even if Withdrawn)</button>
       </div>
     </div>
   </details>

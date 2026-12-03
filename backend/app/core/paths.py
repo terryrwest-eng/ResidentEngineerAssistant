@@ -24,7 +24,7 @@ current user's tree:
       users/
         <user-id>/
           reporter.db             that user's reports, trackers, settings
-          reports/ photos/ specs/ schedules/ dispatches/ backfill/
+          reports/ photos/ specs/ schedules/ dispatches/ backfill/ tasks/ emails/
 
 WHY SCOPE THE DIRECTORY RATHER THAN ADD user_id COLUMNS
 
@@ -47,7 +47,7 @@ ensure_user_dirs() first.
 
 import os
 
-from app.core.user_context import require_user_id
+from app.core.user_context import current_workspace_dir, require_user_id
 
 # backend/app/core/paths.py → up 3 = backend/
 _PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -62,14 +62,30 @@ AUTH_DB_PATH = os.path.join(ROOT_DIR, "auth.db")
 # Parent of every user's tree.
 USERS_ROOT = os.path.join(ROOT_DIR, "users")
 
+# Parent of isolated multi-project and shared team workspaces.
+WORKSPACES_ROOT = os.path.join(ROOT_DIR, "workspaces")
+
 
 def user_root(user_id: str) -> str:
-    """The directory owning everything belonging to one user."""
+    """The directory owning everything belonging to one user's default personal space."""
     return os.path.join(USERS_ROOT, user_id)
 
 
+def workspace_root(workspace_id: str) -> str:
+    """The directory owning everything belonging to a standalone/shared workspace."""
+    return os.path.join(WORKSPACES_ROOT, workspace_id)
+
+
 def data_dir() -> str:
-    """The current user's data directory. Raises if nobody is authenticated."""
+    """
+    The active workspace's data directory (or the calling user's personal root
+    when running outside a workspace-bound HTTP request, e.g. legacy migrations/tests).
+    Raises if nobody is authenticated.
+    """
+    require_user_id()
+    ws_dir = current_workspace_dir()
+    if ws_dir:
+        return ws_dir
     return user_root(require_user_id())
 
 
@@ -95,6 +111,14 @@ def dispatches_dir() -> str:
 
 def backfill_dir() -> str:
     return os.path.join(data_dir(), "backfill")
+
+
+def tasks_dir() -> str:
+    return os.path.join(data_dir(), "tasks")
+
+
+def emails_dir() -> str:
+    return os.path.join(data_dir(), "emails")
 
 
 def settings_file() -> str:
@@ -126,13 +150,23 @@ def _sub_dirs(root: str) -> list[str]:
         os.path.join(root, "schedules"),
         os.path.join(root, "dispatches"),
         os.path.join(root, "backfill"),
+        os.path.join(root, "tasks"),
+        os.path.join(root, "emails"),
     ]
 
 
 def ensure_root_dirs() -> None:
-    """Create the storage root and the users parent. Safe to call repeatedly."""
+    """Create the storage root and the users/workspaces parents. Safe to call repeatedly."""
     os.makedirs(ROOT_DIR, exist_ok=True)
     os.makedirs(USERS_ROOT, exist_ok=True)
+    os.makedirs(WORKSPACES_ROOT, exist_ok=True)
+
+
+def ensure_workspace_dirs(abs_root: str) -> str:
+    """Create a workspace's directory tree. Safe to call repeatedly."""
+    for directory in _sub_dirs(abs_root):
+        os.makedirs(directory, exist_ok=True)
+    return abs_root
 
 
 def ensure_user_dirs(user_id: str | None = None) -> str:

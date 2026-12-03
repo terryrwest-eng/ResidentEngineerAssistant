@@ -1631,9 +1631,12 @@ async def export_batch(batch_id: str):
     from app.routers.settings import _load as _load_settings
 
     try:
-        prefix = (_load_settings() or {}).get("word_filename_prefix", "")
+        cfg = _load_settings() or {}
     except Exception:
-        prefix = ""
+        cfg = {}
+    prefix = str(cfg.get("word_filename_prefix") or "")
+    fmt = str(cfg.get("filename_format") or "")
+    initials = str(cfg.get("inspector_initials") or "").strip()
 
     buffer = io.BytesIO()
     written = 0
@@ -1654,7 +1657,13 @@ async def export_batch(batch_id: str):
             # Same naming convention as a single export, so a backfilled day
             # files identically to one written by hand.
             archive.writestr(
-                build_report_filename(report, prefix), stream.getvalue()
+                build_report_filename(
+                    report,
+                    prefix=prefix,
+                    filename_format=fmt,
+                    initials=initials,
+                ),
+                stream.getvalue(),
             )
             written += 1
 

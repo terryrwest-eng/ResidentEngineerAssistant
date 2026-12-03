@@ -394,3 +394,84 @@ export interface TCGenerateResponse {
   work_area: string;
 }
 
+// ============================================
+// TASKS, TO-DO & AI MEETING NOTE-TAKER TYPES
+// ============================================
+
+export type TaskCategory = 'meeting' | 'todo' | 'reminder' | 'inspection';
+export type TaskStatus = 'pending' | 'in_progress' | 'completed';
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  assignee: string;
+  due_date: string;
+  completed: boolean;
+}
+
+export interface StructuredMeetingNotes {
+  overall_goal: string;
+  what_took_place: string[];
+  important_quantities: string[];
+  follow_up_items: string[];
+  outcome: string;
+  additional_useful_notes: string[];
+}
+
+export interface TaskReportActivity {
+  activity_id: string;
+  work_area: string;
+  stations: string;
+  summary: string;
+  manpower: ManpowerRow[];
+  equipment: EquipmentRow[];
+  sent_to_report_id: string;
+  sent_to_report_date: string;
+  sent_at: string;
+  created_new_report: boolean;
+}
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  category: TaskCategory;
+  scheduled_date: string; // YYYY-MM-DD
+  scheduled_time: string; // HH:MM (24h)
+  notify_enabled: boolean;
+  notify_minutes_before: number;
+  notified_at: string;
+  status: TaskStatus;
+  manual_notes: string;
+  audio_filename: string;
+  audio_duration_seconds: number;
+  transcript: string;
+  structured_notes: StructuredMeetingNotes;
+  checklist: ChecklistItem[];
+  report_activity: TaskReportActivity;
+  created_at: string;
+  updated_at: string;
+}
+
+// ============================================
+// EMAIL ASSISTANT TYPES
+// ============================================
+
+export interface EmailContact {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  company: string;
+}
+
+export interface EmailDraft {
+  id: string;
+  to: string;
+  cc: string;
+  subject: string;
+  body: string;
+  source_type: 'custom' | 'task' | 'report';
+  source_id: string;
+  created_at: string;
+  updated_at: string;
+}

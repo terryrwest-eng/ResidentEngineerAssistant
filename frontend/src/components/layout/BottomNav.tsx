@@ -3,15 +3,15 @@
  *
  * Fixed bottom tab bar for primary navigation.
  * Thumb-reachable on phones, familiar on tablets, works on desktop.
- * 5 tabs max — Dashboard, New Report, History, Tools, Settings.
+ * 5 tabs max — App Dashboard, Reporting, New Report, Tasks/Notes, Settings.
  */
 
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
+  FileText,
   FilePlus,
-  History,
-  Wrench,
+  CheckSquare,
   Settings,
 } from 'lucide-react';
 
@@ -19,15 +19,15 @@ interface TabItem {
   path: string;
   label: string;
   icon: React.ComponentType<{ size?: number }>;
-  matchPrefix?: boolean;
+  matchPrefixes?: string[];
 }
 
 const TABS: TabItem[] = [
-  { path: '/', label: 'Home', icon: LayoutDashboard },
-  { path: '/history', label: 'History', icon: History },
-  { path: '/report/new', label: 'New', icon: FilePlus, matchPrefix: true },
-  { path: '/tools', label: 'Tools', icon: Wrench },
-  { path: '/settings', label: 'Settings', icon: Settings },
+  { path: '/', label: 'Dashboard', icon: LayoutDashboard },
+  { path: '/reporting', label: 'Reporting', icon: FileText, matchPrefixes: ['/reporting', '/history', '/backfill'] },
+  { path: '/report/new', label: 'New', icon: FilePlus, matchPrefixes: ['/report/'] },
+  { path: '/tasks', label: 'Tasks', icon: CheckSquare, matchPrefixes: ['/tasks'] },
+  { path: '/settings', label: 'Settings', icon: Settings, matchPrefixes: ['/settings', '/users'] },
 ];
 
 export function BottomNav() {
@@ -35,8 +35,8 @@ export function BottomNav() {
   const navigate = useNavigate();
 
   function isActive(tab: TabItem): boolean {
-    if (tab.matchPrefix) {
-      return location.pathname.startsWith('/report');
+    if (tab.matchPrefixes) {
+      return tab.matchPrefixes.some(p => location.pathname === p || location.pathname.startsWith(p));
     }
     return location.pathname === tab.path;
   }

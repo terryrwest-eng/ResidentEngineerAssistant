@@ -28,6 +28,8 @@ from contextvars import ContextVar
 from typing import Optional
 
 _current_user_id: ContextVar[Optional[str]] = ContextVar('current_user_id', default=None)
+_current_workspace_id: ContextVar[Optional[str]] = ContextVar('current_workspace_id', default=None)
+_current_workspace_dir: ContextVar[Optional[str]] = ContextVar('current_workspace_dir', default=None)
 
 
 class NoUserInContext(RuntimeError):
@@ -88,4 +90,43 @@ class acting_as:
     def __exit__(self, *exc):
         if self._token is not None:
             reset_user_id(self._token)
+        return False
+
+
+def set_workspace_context(workspace_id: Optional[str], workspace_dir: Optional[str]):
+    """Bind the active workspace ID and storage directory for this request."""
+    tok_id = _current_workspace_id.set(workspace_id)
+    tok_dir = _current_workspace_dir.set(workspace_dir)
+    return tok_id, tok_dir
+
+
+def current_workspace_id() -> Optional[str]:
+    return _current_workspace_id.get()
+
+
+def current_workspace_dir() -> Optional[str]:
+    return _current_workspace_dir.get()
+
+
+class acting_in_workspace:
+    """Context manager for tests/migrations targeting a specific workspace directory."""
+
+    def __init__(self, user_id: str, workspace_id: str, workspace_dir: str):
+        self._user_id = user_id
+        self._workspace_id = workspace_id
+        self._workspace_dir = workspace_dir
+        self._u_tok = None
+        self._ws_toks = None
+
+    def __enter__(self):
+        self._u_tok = set_user_id(self._user_id)
+        self._ws_toks = set_workspace_context(self._workspace_id, self._workspace_dir)
+        return self
+
+    def __exit__(self, *exc):
+        if self._ws_toks is not None:
+            _current_workspace_id.reset(self._ws_toks[0])
+            _current_workspace_dir.reset(self._ws_toks[1])
+        if self._u_tok is not None:
+            reset_user_id(self._u_tok)
         return False

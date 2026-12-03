@@ -14,7 +14,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { pdfApi } from '@/lib/api';
 import type { PdfDocument } from '@/lib/api';
 import { useConfirm } from '@/components/ui/ConfirmProvider';
@@ -24,10 +24,8 @@ import {
   Shovel,
   ArrowLeftRight,
   Box,
-
+  ArrowLeft,
   Calculator,
-  CalendarClock,
-  ChevronRight,
   Search,
   Upload,
   Trash2,
@@ -36,11 +34,19 @@ import {
   Loader2,
 } from 'lucide-react';
 
-type ToolTab = 'pipe' | 'excavation' | 'converter' | 'concrete' | 'pdf';
+export type ToolTab = 'pipe' | 'excavation' | 'converter' | 'concrete' | 'pdf';
 
-export function ToolsPage() {
-  const [activeTab, setActiveTab] = useState<ToolTab>('pipe');
+export function ToolsPage({ defaultTab = 'pipe' }: { defaultTab?: ToolTab }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab') as ToolTab | null;
+  const [activeTab, setActiveTab] = useState<ToolTab>(urlTab || defaultTab);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (urlTab && ['pipe', 'excavation', 'converter', 'concrete', 'pdf'].includes(urlTab)) {
+      setActiveTab(urlTab);
+    }
+  }, [urlTab]);
 
   const tabs: { id: ToolTab; label: string; icon: React.ReactNode }[] = [
     { id: 'pipe', label: 'Pipe Volume', icon: <Droplets size={18} /> },
@@ -52,42 +58,25 @@ export function ToolsPage() {
 
   return (
     <div>
-      <div style={{ marginBottom: 'var(--space-lg)' }}>
-        <h1 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
-          <Calculator size={24} style={{ color: 'var(--color-accent)' }} />
-          Field Tools
-        </h1>
-        <p style={{ margin: '4px 0 0', color: 'var(--color-text-tertiary)', fontSize: '0.875rem' }}>
-          Construction calculators — results update instantly
-        </p>
-      </div>
-
-      {/* Backfill lives on its own page — it is a workflow, not a calculator */}
-      <button
-        onClick={() => navigate('/backfill')}
-        className="card"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 'var(--space-md)',
-          width: '100%',
-          padding: 'var(--space-md)',
-          marginBottom: 'var(--space-lg)',
-          textAlign: 'left',
-          cursor: 'pointer',
-          border: '1px solid var(--color-border)',
-          fontFamily: 'var(--font-sans)',
-        }}
-      >
-        <CalendarClock size={22} style={{ color: 'var(--color-accent)', flexShrink: 0 }} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600, fontSize: '0.9375rem' }}>Backfill Reports</div>
-          <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-tertiary)' }}>
-            Rebuild missed days from scanned contractor timesheets
-          </div>
+      <div style={{ marginBottom: 'var(--space-lg)', display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          onClick={() => navigate('/')}
+          title="Back to App Dashboard"
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <div>
+          <h1 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
+            <Calculator size={24} style={{ color: 'var(--color-accent)' }} />
+            Field Calculators & Spec Search
+          </h1>
+          <p style={{ margin: '4px 0 0', color: 'var(--color-text-tertiary)', fontSize: '0.875rem' }}>
+            Standalone construction calculators and AI PDF document search
+          </p>
         </div>
-        <ChevronRight size={18} style={{ color: 'var(--color-text-tertiary)', flexShrink: 0 }} />
-      </button>
+      </div>
 
       {/* Tool tabs */}
       <div style={{
@@ -100,7 +89,10 @@ export function ToolsPage() {
         {tabs.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => {
+              setActiveTab(tab.id);
+              setSearchParams({ tab: tab.id });
+            }}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -130,6 +122,34 @@ export function ToolsPage() {
       {activeTab === 'converter' && <UnitConverter />}
       {activeTab === 'concrete' && <ConcreteCalculator />}
       {activeTab === 'pdf' && <PDFSearchTool />}
+    </div>
+  );
+}
+
+export function PdfSearchPage() {
+  const navigate = useNavigate();
+  return (
+    <div>
+      <div style={{ marginBottom: 'var(--space-lg)', display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          onClick={() => navigate('/')}
+          title="Back to App Dashboard"
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <div>
+          <h1 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
+            <Search size={24} style={{ color: 'var(--color-accent)' }} />
+            Smart PDF Spec & Drawing Search
+          </h1>
+          <p style={{ margin: '4px 0 0', color: 'var(--color-text-tertiary)', fontSize: '0.875rem' }}>
+            Upload project specs, plans, or submittals and ask AI questions with page citations
+          </p>
+        </div>
+      </div>
+      <PDFSearchTool />
     </div>
   );
 }

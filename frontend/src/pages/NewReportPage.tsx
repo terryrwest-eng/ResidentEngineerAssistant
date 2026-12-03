@@ -17,6 +17,7 @@ import { NavigationGuard } from '@/components/ui/NavigationGuard';
 import { DuplicateDateWarning } from '@/components/report/DuplicateDateWarning';
 import { GeneralInfoForm } from '@/components/report/GeneralInfoForm';
 import { ActivityList } from '@/components/report/ActivityList';
+import { ReportPhotosPanel } from '@/components/report/ReportPhotosPanel';
 import { PMWebPreview } from '@/components/report/PMWebPreview';
 import { ReportChat } from '@/components/report/ReportChat';
 import { ScheduleSection } from '@/components/report/ScheduleSection';
@@ -37,6 +38,7 @@ const REPORT_SECTIONS: NavSection[] = [
   { id: 'section-details', label: 'Details' },
   { id: 'section-schedule', label: 'Schedule' },
   { id: 'section-activities', label: 'Activities' },
+  { id: 'section-photos', label: 'Field Photos' },
 ];
 import { reportApi } from '@/lib/api';
 import { settingsApi } from '@/lib/settingsApi';
@@ -632,6 +634,11 @@ export function NewReportPage() {
         <ActivityList key={`act-${report.id}-${revision}`} />
       </div>
 
+      {/* --- Cloud Field Photos (PMWeb 1-Click Attachment Sync) --- */}
+      <div style={{ marginTop: 'var(--space-xl)' }}>
+        <ReportPhotosPanel reportDate={report.general?.report_date || ''} />
+      </div>
+
       {/* --- Floating AI Chat Button --- */}
       <button
         onClick={() => setShowChat(true)}
@@ -639,31 +646,23 @@ export function NewReportPage() {
         style={{
           position: 'fixed',
           bottom: '80px',
-          right: '20px',
-          width: '56px',
-          height: '56px',
-          borderRadius: '50%',
+          right: '24px',
+          width: '48px',
+          height: '48px',
+          borderRadius: 'var(--radius-md)',
           backgroundColor: 'var(--color-accent)',
           color: 'var(--color-accent-text)',
-          border: 'none',
-          boxShadow: '0 4px 14px rgba(59, 111, 224, 0.4)',
+          border: '1px solid var(--color-accent-hover)',
+          boxShadow: 'var(--shadow-md)',
           cursor: 'pointer',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           zIndex: 100,
-          transition: 'transform 0.2s ease, box-shadow 0.2s ease',
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.transform = 'scale(1.08)';
-          e.currentTarget.style.boxShadow = '0 6px 20px rgba(59, 111, 224, 0.5)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.transform = 'scale(1)';
-          e.currentTarget.style.boxShadow = '0 4px 14px rgba(59, 111, 224, 0.4)';
+          transition: 'transform 0.15s ease, background-color 0.15s ease',
         }}
       >
-        <Sparkles size={24} />
+        <Sparkles size={20} />
       </button>
 
       {/* --- AI Report Chat Overlay --- */}

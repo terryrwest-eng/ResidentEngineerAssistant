@@ -30,6 +30,9 @@ export interface ReportDefaultSettings {
   default_resident_engineer?: string;
   default_start_time?: string;
   default_stop_time?: string;
+  inspector_start_time?: string;
+  inspector_stop_time?: string;
+  report_profile?: string;
 }
 
 /**
@@ -80,14 +83,17 @@ export function buildReportDefaults(
   settings: ReportDefaultSettings,
   overrides: Partial<GeneralInfo> = {},
 ): Partial<GeneralInfo> {
+  const startRaw = settings.inspector_start_time || settings.default_start_time || '';
+  const stopRaw = settings.inspector_stop_time || settings.default_stop_time || '';
   return {
     project_name: settings.default_project || '',
+    profile_key: settings.report_profile || undefined,
     project_number: settings.default_project_number || '',
     project_location: settings.default_project_location || '',
     inspector_name: settings.default_inspector_name || '',
     resident_engineer: settings.default_resident_engineer || '',
-    start_time: to24Hour(settings.default_start_time || ''),
-    end_time: to24Hour(settings.default_stop_time || ''),
+    start_time: to24Hour(startRaw),
+    end_time: to24Hour(stopRaw),
     ...overrides,
   };
 }

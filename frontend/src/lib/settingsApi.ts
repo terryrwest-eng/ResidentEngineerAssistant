@@ -76,12 +76,38 @@ export interface AppSettings {
   project_number: string;
   project_location: string;
   word_filename_prefix: string;
+  /** Workspace / Project Defaults Wizard fields */
+  filename_format?: string;
+  inspector_initials?: string;
+  inspector_role?: string;
+  prime_contractor?: string;
+  include_pmweb_resources?: boolean;
+  inspector_start_time?: string;
+  inspector_stop_time?: string;
+  contractor_start_time?: string;
+  contractor_stop_time?: string;
+  export_save_folder_label?: string;
+  auto_deduct_lunch?: boolean;
+  overtime_threshold_hours?: number;
+  key_streets?: string[];
+  report_profile?: string;
   updated_at?: string;
 }
 
 export interface GeminiKeyStatus {
   has_key: boolean;
-  source: 'environment' | 'settings' | 'none';
+  source: 'environment' | 'settings' | 'user' | 'none';
+  masked_preview?: string;
+  required?: boolean;
+}
+
+export interface PmwebCatalogResponse {
+  companies: string[];
+  labor_count: number;
+  equipment_count: number;
+  labor: string[];
+  equipment: string[];
+  default_key_streets: string[];
 }
 
 // ── API methods ────────────────────────────────────────────────────────────────
@@ -124,8 +150,26 @@ export const settingsApi = {
   },
 
   /** Save Gemini API key (write-only — key is never returned) */
-  saveGeminiKey: async (apiKey: string): Promise<{ status: string; has_key: boolean }> => {
+  saveGeminiKey: async (apiKey: string): Promise<{ status: string; has_key: boolean; source?: string }> => {
     const res = await api.post('/gemini-key', { api_key: apiKey });
+    return res.data;
+  },
+
+  /** Clear personal Gemini API key */
+  clearGeminiKey: async (): Promise<GeminiKeyStatus & { status: string }> => {
+    const res = await api.delete('/gemini-key');
+    return res.data;
+  },
+
+  /** Live-verify a candidate Gemini API key (and optionally save encrypted if valid) */
+  verifyGeminiKey: async (
+    apiKey: string,
+    saveIfValid: boolean = false,
+  ): Promise<{ status: string; saved: boolean; masked_preview: string }> => {
+    const res = await api.post('/gemini-key/verify', {
+      api_key: apiKey,
+      save_if_valid: saveIfValid,
+    });
     return res.data;
   },
 
@@ -133,6 +177,12 @@ export const settingsApi = {
   getKeyStatus: async (): Promise<GeminiKeyStatus> => {
     const res = await api.get('/gemini-key/status');
     return res.data as GeminiKeyStatus;
+  },
+
+  /** Load canonical PMWeb companies, labor codes, equipment codes, and streets */
+  getPmwebCatalog: async (): Promise<PmwebCatalogResponse> => {
+    const res = await api.get('/pmweb-catalog');
+    return res.data as PmwebCatalogResponse;
   },
 
   /** Save resource alias mappings (merges into existing) */

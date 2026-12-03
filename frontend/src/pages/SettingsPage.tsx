@@ -30,10 +30,17 @@ import {
   Users as UsersIcon,
   LogOut,
   Copy,
+  Sliders,
+  Puzzle,
+  FolderOpen,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/lib/authContext';
-import { getToken } from '@/lib/authClient';
+import { getActiveWorkspaceId, getToken } from '@/lib/authClient';
+import {
+  isDirectoryPickerSupported,
+  pickWorkspaceExportFolder,
+} from '@/lib/exportFolderStore';
 import {
   settingsApi,
   type AppSettings,
@@ -84,26 +91,63 @@ function AccountCard() {
   if (!user) return null;
 
   return (
-    <div style={{
-      display: 'flex', alignItems: 'center', gap: 'var(--space-sm)',
-      flexWrap: 'wrap', padding: 'var(--space-sm) var(--space-md)',
-      marginBottom: 'var(--space-lg)', border: '1px solid var(--border)',
-      borderRadius: 'var(--radius)', backgroundColor: 'var(--surface)',
-    }}>
-      <UserIcon size={18} style={{ color: 'var(--text-secondary)' }} />
-      <div style={{ flex: 1, minWidth: '150px' }}>
-        <div style={{ fontWeight: 600 }}>{user.name}</div>
-        <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+    <div
+      className="wb-plate"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '10px',
+        flexWrap: 'wrap',
+        marginBottom: 'var(--space-lg)',
+      }}
+    >
+      <UserIcon size={18} style={{ color: 'var(--color-accent)', flexShrink: 0 }} />
+      <div style={{ flex: 1, minWidth: '180px' }}>
+        <div style={{ fontWeight: 600 }}>
+          {user.name}{' '}
+          {user.initials && (
+            <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--color-text-tertiary)' }}>
+              [{user.initials}]
+            </span>
+          )}
+        </div>
+        <div style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>
           {user.email}
           {user.role === 'admin' && ' · administrator'}
         </div>
       </div>
-      {/*
-        The Chrome extension is a separate origin with no session of its own, so
-        it needs a token pasted in. This is the only place to get one.
-      */}
+
       <button
-        className="btn btn-outline" style={{ fontSize: '0.8rem' }}
+        type="button"
+        className="btn btn-primary btn-sm"
+        onClick={() =>
+          window.dispatchEvent(new CustomEvent('dr:open-defaults-wizard', { detail: { mode: 'onboarding' } }))
+        }
+      >
+        <Sliders size={14} /> Run Defaults Wizard
+      </button>
+
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={() =>
+          window.dispatchEvent(new CustomEvent('dr:open-defaults-wizard', { detail: { mode: 'create' } }))
+        }
+      >
+        <Plus size={14} /> New Workspace
+      </button>
+
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={() => navigate('/extension')}
+      >
+        <Puzzle size={14} /> Chrome Extension
+      </button>
+
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
         onClick={async () => {
           const token = getToken();
           if (!token) return;
@@ -112,21 +156,24 @@ function AccountCard() {
             setCopied(true);
             setTimeout(() => setCopied(false), 2500);
           } catch {
-            // Clipboard is blocked over plain http and in some webviews.
             window.prompt('Copy this access token for the Chrome extension:', token);
           }
         }}
       >
-        <Copy size={14} /> {copied ? 'Copied' : 'Copy access token'}
+        <Copy size={14} /> {copied ? 'Copied' : 'Copy Token'}
       </button>
+
       {user.role === 'admin' && (
-        <button className="btn btn-outline" style={{ fontSize: '0.8rem' }}
-                onClick={() => navigate('/users')}>
-          <UsersIcon size={14} /> People
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => navigate('/users')}
+        >
+          <UsersIcon size={14} /> Operators
         </button>
       )}
-      <button className="btn btn-outline" style={{ fontSize: '0.8rem' }} onClick={signOut}>
-        <LogOut size={14} /> Sign out
+      <button type="button" className="btn btn-ghost btn-sm" onClick={signOut}>
+        <LogOut size={14} /> Sign Out
       </button>
     </div>
   );
@@ -140,33 +187,37 @@ export function SettingsPage() {
   const [toast, setToast] = useState<{ msg: string; type: 'ok' | 'err' } | null>(null);
 
   // Preferences form state
-  const [defaultProject, setDefaultProject]   = useState('');
-  const [defaultRE, setDefaultRE]              = useState('');
-  const [defaultProjectNumber, setDefaultProjectNumber]     = useState('');
+  const [defaultProject, setDefaultProject] = useState('');
+  const [defaultRE, setDefaultRE] = useState('');
+  const [defaultProjectNumber, setDefaultProjectNumber] = useState('');
   const [defaultProjectLocation, setDefaultProjectLocation] = useState('');
-  const [defaultInspector, setDefaultInspector]             = useState('');
-  const [defaultCompany, setDefaultCompany]                 = useState('');
-  const [defaultZip, setDefaultZip]                         = useState('');
-  const [defaultStart, setDefaultStart]        = useState('7:00 AM');
-  const [defaultStop, setDefaultStop]          = useState('3:30 PM');
-  const [projects, setProjects]                = useState<string[]>([]);
-  const [newProject, setNewProject]            = useState('');
-  const [companies, setCompanies]              = useState<string[]>([]);
-  const [newCompany, setNewCompany]            = useState('');
+  const [defaultInspector, setDefaultInspector] = useState('');
+  const [inspectorInitials, setInspectorInitials] = useState('');
+  const [defaultCompany, setDefaultCompany] = useState('');
+  const [primeContractor, setPrimeContractor] = useState('OHL NA');
+  const [defaultZip, setDefaultZip] = useState('');
+  const [inspectorStart, setInspectorStart] = useState('7:00 AM');
+  const [inspectorStop, setInspectorStop] = useState('3:30 PM');
+  const [contractorStart, setContractorStart] = useState('7:00 AM');
+  const [contractorStop, setContractorStop] = useState('3:30 PM');
+  const [filenameFormat, setFilenameFormat] = useState('{project} - Daily-{initials}-{MM-DD-YYYY}');
+  const [saveFolderLabel, setSaveFolderLabel] = useState('');
+  const [includePmwebResources, setIncludePmwebResources] = useState(true);
+  const [projects, setProjects] = useState<string[]>([]);
+  const [newProject, setNewProject] = useState('');
+  const [companies, setCompanies] = useState<string[]>([]);
+  const [newCompany, setNewCompany] = useState('');
   // ── Vocabulary library ──────────────────────────────────────────────────────
-  const [protectedTerms, setProtectedTerms]    = useState<string[]>([]);
-  const [newProtected, setNewProtected]        = useState('');
-  const [knownAcronyms, setKnownAcronyms]      = useState<string[]>([]);
-  const [newAcronym, setNewAcronym]            = useState('');
-  const [preferredTerms, setPreferredTerms]    = useState<PreferredTerm[]>([]);
-  const [newWrong, setNewWrong]                = useState('');
-  const [newRight, setNewRight]                = useState('');
-  const [bannedTerms, setBannedTerms]          = useState<BannedTerm[]>([]);
-  const [newBanned, setNewBanned]              = useState('');
-  const [newBannedWhy, setNewBannedWhy]        = useState('');
-  // Backfill reads its own settings keys (project_number / project_location).
-  // These mirror the default_* values above so one visible field keeps both in
-  // sync — see the Project Number / Project Location inputs below.
+  const [protectedTerms, setProtectedTerms] = useState<string[]>([]);
+  const [newProtected, setNewProtected] = useState('');
+  const [knownAcronyms, setKnownAcronyms] = useState<string[]>([]);
+  const [newAcronym, setNewAcronym] = useState('');
+  const [preferredTerms, setPreferredTerms] = useState<PreferredTerm[]>([]);
+  const [newWrong, setNewWrong] = useState('');
+  const [newRight, setNewRight] = useState('');
+  const [bannedTerms, setBannedTerms] = useState<BannedTerm[]>([]);
+  const [newBanned, setNewBanned] = useState('');
+  const [newBannedWhy, setNewBannedWhy] = useState('');
   const [projectNumber, setProjectNumber] = useState('');
   const [projectLocation, setProjectLocation] = useState('');
   const [filenamePrefix, setFilenamePrefix] = useState('');
@@ -199,16 +250,20 @@ export function SettingsPage() {
         setSettings(s);
         setDefaultProject(s.default_project || '');
         setDefaultRE(s.default_resident_engineer || '');
-        // The default_* and bare keys mirror each other (one visible field
-        // writes both), so fall back across them — settings saved before the
-        // merge only populated one of the pair.
         setDefaultProjectNumber(s.default_project_number || s.project_number || '');
         setDefaultProjectLocation(s.default_project_location || s.project_location || '');
         setDefaultInspector(s.default_inspector_name || '');
-        setDefaultCompany(s.default_company || '');
+        setInspectorInitials(s.inspector_initials || '');
+        setDefaultCompany(s.default_company || s.prime_contractor || '');
+        setPrimeContractor(s.prime_contractor || s.default_company || 'OHL NA');
         setDefaultZip(s.default_zip_code || '');
-        setDefaultStart(s.default_start_time || '7:00 AM');
-        setDefaultStop(s.default_stop_time || '3:30 PM');
+        setInspectorStart(s.inspector_start_time || s.default_start_time || '7:00 AM');
+        setInspectorStop(s.inspector_stop_time || s.default_stop_time || '3:30 PM');
+        setContractorStart(s.contractor_start_time || s.default_start_time || '7:00 AM');
+        setContractorStop(s.contractor_stop_time || s.default_stop_time || '3:30 PM');
+        setFilenameFormat(s.filename_format || '{project} - Daily-{initials}-{MM-DD-YYYY}');
+        setSaveFolderLabel(s.export_save_folder_label || '');
+        setIncludePmwebResources(s.include_pmweb_resources !== false);
         setProjects(s.projects || []);
         setCompanies(s.companies || []);
         setProjectNumber(s.project_number || s.default_project_number || '');
@@ -229,7 +284,7 @@ export function SettingsPage() {
         setLoading(false);
       }
     }
-    load();
+    void load();
   }, []);
 
   // ── Toast helper ────────────────────────────────────────────────────────────
@@ -241,13 +296,6 @@ export function SettingsPage() {
 
   // ── Vocabulary ──────────────────────────────────────────────────────────────
 
-  /**
-   * Persist the vocabulary immediately on every add/remove.
-   *
-   * WHY not wait for the Save button: this list is edited one word at a time,
-   * usually right after the AI got a word wrong. Losing three entries because
-   * the page was closed before saving would teach you not to bother using it.
-   */
   function saveVocabulary(next: Partial<Vocabulary>) {
     if (!settings) return;
     const vocabulary: Vocabulary = {
@@ -257,7 +305,8 @@ export function SettingsPage() {
       banned_terms: bannedTerms,
       ...next,
     };
-    settingsApi.update({ ...settings, vocabulary })
+    settingsApi
+      .update({ ...settings, vocabulary })
       .then((r) => setSettings(r.settings))
       .catch(() => showToast('Failed to save vocabulary', 'err'));
   }
@@ -275,10 +324,19 @@ export function SettingsPage() {
         default_project_number: defaultProjectNumber.trim(),
         default_project_location: defaultProjectLocation.trim(),
         default_inspector_name: defaultInspector.trim(),
-        default_company: defaultCompany.trim(),
+        inspector_initials: inspectorInitials.trim().toUpperCase(),
+        prime_contractor: primeContractor.trim() || defaultCompany.trim() || 'OHL NA',
+        default_company: primeContractor.trim() || defaultCompany.trim() || 'OHL NA',
         default_zip_code: defaultZip.trim(),
-        default_start_time: defaultStart.trim(),
-        default_stop_time: defaultStop.trim(),
+        inspector_start_time: inspectorStart.trim(),
+        inspector_stop_time: inspectorStop.trim(),
+        default_start_time: inspectorStart.trim(),
+        default_stop_time: inspectorStop.trim(),
+        contractor_start_time: contractorStart.trim(),
+        contractor_stop_time: contractorStop.trim(),
+        filename_format: filenameFormat.trim() || '{project} - Daily-{initials}-{MM-DD-YYYY}',
+        export_save_folder_label: saveFolderLabel,
+        include_pmweb_resources: includePmwebResources,
         project_number: projectNumber.trim(),
         project_location: projectLocation.trim(),
         word_filename_prefix: filenamePrefix.trim(),
@@ -293,6 +351,7 @@ export function SettingsPage() {
         },
       });
       setSettings(updated.settings);
+      window.dispatchEvent(new CustomEvent('dr:settings-updated'));
       showToast('Settings saved', 'ok');
     } catch {
       showToast('Failed to save settings', 'err');
@@ -430,53 +489,94 @@ export function SettingsPage() {
   if (loading) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 300 }}>
-        <Loader2 size={32} className="spin" style={{ color: 'var(--accent-primary)' }} />
+        <Loader2 size={32} className="spin" style={{ color: 'var(--color-accent)' }} />
       </div>
     );
   }
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
-    { id: 'preferences', label: 'Preferences', icon: <Settings size={16} /> },
+    { id: 'preferences', label: 'Workspace & Defaults', icon: <Settings size={16} /> },
     { id: 'resourcecodes', label: 'Resource Codes', icon: <ListChecks size={16} /> },
     { id: 'templates', label: 'Templates', icon: <FileText size={16} /> },
   ];
+
+  async function handleChooseFolder() {
+    const wsId = getActiveWorkspaceId() || '';
+    if (!wsId) return;
+    try {
+      const picked = await pickWorkspaceExportFolder(wsId);
+      if (picked) {
+        setSaveFolderLabel(picked.folderName);
+        showToast(`Local save folder set to "${picked.folderName}"`, 'ok');
+      }
+    } catch {
+      showToast('Could not select local folder', 'err');
+    }
+  }
 
   return (
     <div>
       {/* Toast */}
       {toast && (
-        <div style={{
-          position: 'fixed', top: 20, right: 20, zIndex: 9999,
-          background: toast.type === 'ok' ? 'var(--success)' : 'var(--danger)',
-          color: '#fff', padding: '10px 20px', borderRadius: 'var(--radius-md)',
-          boxShadow: 'var(--shadow-lg)', fontSize: 14, fontWeight: 500,
-          animation: 'fadeIn 0.2s ease',
-        }}>
+        <div
+          style={{
+            position: 'fixed',
+            top: 20,
+            right: 20,
+            zIndex: 9999,
+            background: toast.type === 'ok' ? 'var(--color-success)' : 'var(--color-danger)',
+            color: '#fff',
+            padding: '10px 20px',
+            borderRadius: 'var(--radius-md)',
+            boxShadow: 'var(--shadow-lg)',
+            fontSize: 14,
+            fontWeight: 500,
+            animation: 'fadeIn 0.2s ease',
+          }}
+        >
           {toast.msg}
         </div>
       )}
 
       <div className="page-header">
-        <h1><Settings size={24} style={{ verticalAlign: 'middle', marginRight: 10 }} />Settings</h1>
-        <p>Project defaults, master lists, and API keys</p>
+        <h1>
+          <Settings size={24} style={{ verticalAlign: 'middle', marginRight: 10 }} />
+          Workspace Settings
+        </h1>
+        <p>Per-project defaults, shift times, PMWeb companies & codes, Word filename rules, and Gemini API key</p>
       </div>
 
       <AccountCard />
 
       {/* Tab bar */}
-      <div style={{ display: 'flex', gap: 'var(--space-xs)', marginBottom: 'var(--space-lg)', borderBottom: '2px solid var(--border)', paddingBottom: 0 }}>
-        {tabs.map(t => (
+      <div
+        style={{
+          display: 'flex',
+          gap: 'var(--space-xs)',
+          marginBottom: 'var(--space-lg)',
+          borderBottom: '1px solid var(--color-border)',
+          paddingBottom: 0,
+        }}
+      >
+        {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => setActiveTab(t.id)}
             style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              padding: '10px 20px', border: 'none', cursor: 'pointer',
-              background: 'none', borderRadius: 'var(--radius-md) var(--radius-md) 0 0',
-              fontSize: 14, fontWeight: activeTab === t.id ? 600 : 400,
-              color: activeTab === t.id ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              borderBottom: activeTab === t.id ? '2px solid var(--accent-primary)' : '2px solid transparent',
-              marginBottom: -2, transition: 'all 0.15s',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '10px 20px',
+              border: 'none',
+              cursor: 'pointer',
+              background: 'none',
+              borderRadius: 'var(--radius-md) var(--radius-md) 0 0',
+              fontSize: 14,
+              fontWeight: activeTab === t.id ? 600 : 400,
+              color: activeTab === t.id ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+              borderBottom: activeTab === t.id ? '2px solid var(--color-accent)' : '2px solid transparent',
+              marginBottom: -1,
+              transition: 'all 0.15s',
             }}
           >
             {t.icon} {t.label}
@@ -487,31 +587,46 @@ export function SettingsPage() {
       {/* ── PREFERENCES TAB ── */}
       {activeTab === 'preferences' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
-
           {/* Report Defaults */}
           <div className="card">
             <div className="card-header">
-              <h3><Building2 size={18} style={{ verticalAlign: 'middle', marginRight: 8 }} />Report Defaults</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>Pre-filled values on every new report. You can still change them per report.</p>
+              <h3>
+                <Building2 size={18} style={{ verticalAlign: 'middle', marginRight: 8 }} />
+                Project & Inspector Defaults
+              </h3>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Pre-filled values on every new report inside this workspace.
+              </p>
             </div>
             <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-md)' }}>
               <div>
                 <label className="label">Default Project Name</label>
-                <input className="input" value={defaultProject} onChange={e => setDefaultProject(e.target.value)} placeholder="e.g., Morena Conveyance North" />
+                <input
+                  className="input"
+                  value={defaultProject}
+                  onChange={(e) => setDefaultProject(e.target.value)}
+                  placeholder="Morena Conveyance North"
+                />
               </div>
               <div>
                 <label className="label">Default Resident Engineer</label>
-                <input className="input" value={defaultRE} onChange={e => setDefaultRE(e.target.value)} placeholder="e.g., John Smith" />
-              </div>
-              <div>
-                <label className="label">Project Number</label>
-                {/* Writes both settings keys: Quick Create reads
-                    default_project_number, Backfill reads project_number. */}
                 <input
                   className="input"
+                  value={defaultRE}
+                  onChange={(e) => setDefaultRE(e.target.value)}
+                  placeholder="Resident Engineer Name"
+                />
+              </div>
+              <div>
+                <label className="label">Contract / Project Number</label>
+                <input
+                  className="input mono"
                   value={defaultProjectNumber}
-                  onChange={e => { setDefaultProjectNumber(e.target.value); setProjectNumber(e.target.value); }}
-                  placeholder="e.g., C-346"
+                  onChange={(e) => {
+                    setDefaultProjectNumber(e.target.value);
+                    setProjectNumber(e.target.value);
+                  }}
+                  placeholder="K-21-1801-DBB-3"
                 />
               </div>
               <div>
@@ -519,37 +634,50 @@ export function SettingsPage() {
                 <input
                   className="input"
                   value={defaultProjectLocation}
-                  onChange={e => { setDefaultProjectLocation(e.target.value); setProjectLocation(e.target.value); }}
-                  placeholder="e.g., San Diego, CA"
+                  onChange={(e) => {
+                    setDefaultProjectLocation(e.target.value);
+                    setProjectLocation(e.target.value);
+                  }}
+                  placeholder="San Diego, CA"
                 />
               </div>
               <div>
-                <label className="label">Default Inspector</label>
-                <input className="input" value={defaultInspector} onChange={e => setDefaultInspector(e.target.value)} placeholder="e.g., Jane Doe" />
-              </div>
-              <div>
-                <label className="label">Default Company</label>
-                <input className="input" value={defaultCompany} onChange={e => setDefaultCompany(e.target.value)} placeholder="e.g., OHL NA" list="default-company-opts" autoComplete="off" />
-                <datalist id="default-company-opts">
-                  {companies.map((c, i) => <option key={i} value={c} />)}
-                </datalist>
-              </div>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label className="label">File name fallback</label>
+                <label className="label">Default Inspector Name</label>
                 <input
                   className="input"
-                  value={filenamePrefix}
-                  onChange={e => setFilenamePrefix(e.target.value)}
-                  placeholder="Morena Conveyance North"
+                  value={defaultInspector}
+                  onChange={(e) => setDefaultInspector(e.target.value)}
+                  placeholder="Your Full Name"
                 />
-                <p style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
-                  Word files are named from the report's <strong>project name</strong>:{' '}
-                  <code style={{ fontFamily: 'var(--font-mono)' }}>
-                    {(defaultProject || filenamePrefix || 'Morena Conveyance North')} - Daily-TW-MM-DD-YYYY.docx
-                  </code>
-                  <br />
-                  This box is only used for a report with no project name set.
-                </p>
+              </div>
+              <div>
+                <label className="label">Inspector Initials (Word Filename Token)</label>
+                <input
+                  className="input mono"
+                  value={inspectorInitials}
+                  onChange={(e) => setInspectorInitials(e.target.value.toUpperCase())}
+                  placeholder="TW"
+                  maxLength={6}
+                />
+              </div>
+              <div>
+                <label className="label">Prime Contractor</label>
+                <input
+                  className="input"
+                  value={primeContractor}
+                  onChange={(e) => {
+                    setPrimeContractor(e.target.value);
+                    setDefaultCompany(e.target.value);
+                  }}
+                  placeholder="OHL NA"
+                  list="default-company-opts"
+                  autoComplete="off"
+                />
+                <datalist id="default-company-opts">
+                  {companies.map((c, i) => (
+                    <option key={i} value={c} />
+                  ))}
+                </datalist>
               </div>
               <div>
                 <label className="label">
@@ -557,17 +685,44 @@ export function SettingsPage() {
                   Project ZIP Code
                 </label>
                 <input
-                  className="input"
+                  className="input mono"
                   value={defaultZip}
-                  onChange={e => setDefaultZip(e.target.value)}
-                  placeholder="e.g., 92122"
+                  onChange={(e) => setDefaultZip(e.target.value)}
+                  placeholder="92117"
                   inputMode="numeric"
                   maxLength={10}
                 />
+              </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label className="label">Completed Word (.docx) Filename Format</label>
+                <input
+                  className="input mono"
+                  value={filenameFormat}
+                  onChange={(e) => setFilenameFormat(e.target.value)}
+                  placeholder="{project} - Daily-{initials}-{MM-DD-YYYY}"
+                />
                 <p style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
-                  Used for weather when GPS isn't available, and by the Backfill wizard to
-                  look up historical weather for past dates.
+                  Supported tokens: <code className="mono">{'{project}'}</code>,{' '}
+                  <code className="mono">{'{contract}'}</code>,{' '}
+                  <code className="mono">{'{initials}'}</code>,{' '}
+                  <code className="mono">{'{inspector}'}</code>,{' '}
+                  <code className="mono">{'{MM-DD-YYYY}'}</code>,{' '}
+                  <code className="mono">{'{YYYY-MM-DD}'}</code>,{' '}
+                  <code className="mono">{'{shift}'}</code>.
                 </p>
+              </div>
+              <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', padding: '12px', background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
+                <div>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>Local Save Folder for Completed Word Reports</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-tertiary)' }}>
+                    {saveFolderLabel ? `Saving directly to folder: ${saveFolderLabel}` : 'Not set — browser asks where to save each file'}
+                  </div>
+                </div>
+                {isDirectoryPickerSupported() && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={handleChooseFolder}>
+                    <FolderOpen size={14} /> {saveFolderLabel ? 'Change Folder' : 'Choose Save Folder'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -575,17 +730,62 @@ export function SettingsPage() {
           {/* Default Times */}
           <div className="card">
             <div className="card-header">
-              <h3><Clock size={18} style={{ verticalAlign: 'middle', marginRight: 8 }} />Default Work Hours</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>Default start / stop times used in bulk manpower and equipment entry.</p>
+              <h3>
+                <Clock size={18} style={{ verticalAlign: 'middle', marginRight: 8 }} />
+                Normal Shift Hours (Your Shift vs. Contractor Shift)
+              </h3>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Your hours seed the report header & PMWeb Main tab; Contractor hours seed crew and equipment rows.
+              </p>
             </div>
             <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-md)' }}>
               <div>
-                <label className="label">Default Start Time</label>
-                <input className="input" value={defaultStart} onChange={e => setDefaultStart(e.target.value)} placeholder="7:00 AM" />
+                <label className="label">Your Normal Start Time</label>
+                <input
+                  className="input mono"
+                  value={inspectorStart}
+                  onChange={(e) => setInspectorStart(e.target.value)}
+                  placeholder="7:00 AM"
+                />
               </div>
               <div>
-                <label className="label">Default Stop Time</label>
-                <input className="input" value={defaultStop} onChange={e => setDefaultStop(e.target.value)} placeholder="3:30 PM" />
+                <label className="label">Your Normal Ending Time</label>
+                <input
+                  className="input mono"
+                  value={inspectorStop}
+                  onChange={(e) => setInspectorStop(e.target.value)}
+                  placeholder="3:30 PM"
+                />
+              </div>
+              <div>
+                <label className="label">Contractor Normal Start Time</label>
+                <input
+                  className="input mono"
+                  value={contractorStart}
+                  onChange={(e) => setContractorStart(e.target.value)}
+                  placeholder="7:00 AM"
+                />
+              </div>
+              <div>
+                <label className="label">Contractor Normal Ending Time</label>
+                <input
+                  className="input mono"
+                  value={contractorStop}
+                  onChange={(e) => setContractorStop(e.target.value)}
+                  placeholder="3:30 PM"
+                />
+              </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.85rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={includePmwebResources}
+                    onChange={(e) => setIncludePmwebResources(e.target.checked)}
+                  />
+                  <span>
+                    Include all standard PMWeb Manpower ({DEFAULT_MANPOWER.length} LL- codes) and Equipment ({DEFAULT_EQUIPMENT.length} LE- codes) in resource dropdowns
+                  </span>
+                </label>
               </div>
             </div>
           </div>
@@ -594,10 +794,12 @@ export function SettingsPage() {
           <div className="card">
             <div className="card-header">
               <h3>Projects List</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>These appear in the project dropdown on new reports. New projects typed on a report are auto-added here.</p>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Projects available in the project dropdown on new reports.
+              </p>
             </div>
             <div className="card-body">
-              <TagList items={projects} onRemove={v => setProjects(prev => prev.filter(p => p !== v))} />
+              <TagList items={projects} onRemove={(v) => setProjects((prev) => prev.filter((p) => p !== v))} />
               <AddRow value={newProject} onChange={setNewProject} onAdd={addProject} placeholder="New project name..." />
             </div>
           </div>
@@ -605,17 +807,22 @@ export function SettingsPage() {
           {/* Companies List */}
           <div className="card">
             <div className="card-header">
-              <h3>Companies List</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>These appear in the Company field on manpower and equipment rows.</p>
+              <h3>Companies List ({companies.length})</h3>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Contractors, subcontractors, and consultants shown in the Company dropdown on manpower and equipment rows.
+              </p>
             </div>
             <div className="card-body">
-              <TagList items={companies} onRemove={v => {
-                const updated = companies.filter(c => c !== v);
-                setCompanies(updated);
-                if (settings) {
-                  settingsApi.update({ ...settings, companies: updated }).catch(() => {});
-                }
-              }} />
+              <TagList
+                items={companies}
+                onRemove={(v) => {
+                  const updated = companies.filter((c) => c !== v);
+                  setCompanies(updated);
+                  if (settings) {
+                    settingsApi.update({ ...settings, companies: updated }).catch(() => {});
+                  }
+                }}
+              />
               <AddRow value={newCompany} onChange={setNewCompany} onAdd={addCompany} placeholder="New company name..." />
             </div>
           </div>
@@ -623,78 +830,93 @@ export function SettingsPage() {
           {/* Vocabulary library — feeds Rewrite and Check */}
           <div className="card">
             <div className="card-header">
-              <h3><BookMarked size={18} style={{ verticalAlign: 'middle', marginRight: 8 }} />Vocabulary</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
-                The words this project uses. Fed to both Rewrite and Check, so the AI stops
-                "correcting" real field terms and writes the words you actually use.
+              <h3>
+                <BookMarked size={18} style={{ verticalAlign: 'middle', marginRight: 8 }} />
+                Vocabulary
+              </h3>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Project terms fed to both Rewrite and Check so the AI keeps your exact trade names and acronyms.
               </p>
             </div>
             <div className="card-body">
-
-              {/* Protected terms */}
               <label className="label">Known terms — never flagged, never reworded</label>
-              <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 6px' }}>
-                Trades, equipment and companies. Anything here is treated as spelled correctly.
+              <p style={{ fontSize: 12, color: 'var(--color-text-tertiary)', margin: '0 0 6px' }}>
+                Trades, equipment and companies treated as spelled right.
               </p>
-              <TagList items={protectedTerms} onRemove={v => {
-                const updated = protectedTerms.filter(t => t !== v);
-                setProtectedTerms(updated);
-                saveVocabulary({ protected_terms: updated });
-              }} />
+              <TagList
+                items={protectedTerms}
+                onRemove={(v) => {
+                  const updated = protectedTerms.filter((t) => t !== v);
+                  setProtectedTerms(updated);
+                  saveVocabulary({ protected_terms: updated });
+                }}
+              />
               <AddRow
                 value={newProtected}
                 onChange={setNewProtected}
                 onAdd={() => {
                   const v = newProtected.trim();
-                  if (!v || protectedTerms.includes(v)) { setNewProtected(''); return; }
+                  if (!v || protectedTerms.includes(v)) {
+                    setNewProtected('');
+                    return;
+                  }
                   const updated = [...protectedTerms, v].sort((a, b) => a.localeCompare(b));
                   setProtectedTerms(updated);
                   setNewProtected('');
                   saveVocabulary({ protected_terms: updated });
                 }}
-                placeholder="e.g. blowoff, Vactor, RJ Noble..."
+                placeholder="blowoff, Vactor, RJ Noble..."
               />
 
-              {/* Known acronyms */}
               <label className="label" style={{ marginTop: 'var(--space-lg)' }}>
                 Known acronyms — never spelled out
               </label>
-              <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 6px' }}>
-                The reader knows these. Writing "Best Management Practice (BMP)" instead of "BMP"
-                is the clearest sign a machine wrote the text.
+              <p style={{ fontSize: 12, color: 'var(--color-text-tertiary)', margin: '0 0 6px' }}>
+                Left as clean uppercase acronyms without parenthetical expansion.
               </p>
-              <TagList items={knownAcronyms} onRemove={v => {
-                const updated = knownAcronyms.filter(t => t !== v);
-                setKnownAcronyms(updated);
-                saveVocabulary({ known_acronyms: updated });
-              }} />
+              <TagList
+                items={knownAcronyms}
+                onRemove={(v) => {
+                  const updated = knownAcronyms.filter((t) => t !== v);
+                  setKnownAcronyms(updated);
+                  saveVocabulary({ known_acronyms: updated });
+                }}
+              />
               <AddRow
                 value={newAcronym}
                 onChange={setNewAcronym}
                 onAdd={() => {
                   const v = newAcronym.trim().toUpperCase();
-                  if (!v || knownAcronyms.includes(v)) { setNewAcronym(''); return; }
+                  if (!v || knownAcronyms.includes(v)) {
+                    setNewAcronym('');
+                    return;
+                  }
                   const updated = [...knownAcronyms, v];
                   setKnownAcronyms(updated);
                   setNewAcronym('');
                   saveVocabulary({ known_acronyms: updated });
                 }}
-                placeholder="e.g. SWPPP, CLSM, RCP..."
+                placeholder="SWPPP, CLSM, RCP..."
               />
 
-              {/* Preferred spellings */}
               <label className="label" style={{ marginTop: 'var(--space-lg)' }}>
                 House spelling — always write the second, never the first
               </label>
               {preferredTerms.length > 0 && (
                 <div style={{ marginBottom: 'var(--space-sm)' }}>
                   {preferredTerms.map((p, i) => (
-                    <div key={`${p.wrong}-${i}`} style={{
-                      display: 'flex', alignItems: 'center', gap: 8,
-                      padding: '4px 0', fontSize: 13,
-                    }}>
-                      <s style={{ color: 'var(--text-muted)' }}>{p.wrong}</s>
-                      <span style={{ color: 'var(--text-muted)' }}>→</span>
+                    <div
+                      key={`${p.wrong}-${i}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '4px 0',
+                        fontSize: 13,
+                      }}
+                    >
+                      <s style={{ color: 'var(--color-text-tertiary)' }}>{p.wrong}</s>
+                      <span style={{ color: 'var(--color-text-tertiary)' }}>→</span>
                       <strong style={{ flex: 1 }}>{p.right}</strong>
                       <button
                         className="btn btn-ghost btn-icon"
@@ -714,21 +936,30 @@ export function SettingsPage() {
               )}
               <div style={{ display: 'flex', gap: 'var(--space-sm)', marginTop: 'var(--space-sm)' }}>
                 <input
-                  className="input" value={newWrong} onChange={e => setNewWrong(e.target.value)}
-                  placeholder="blow-off" style={{ flex: 1 }}
+                  className="input"
+                  value={newWrong}
+                  onChange={(e) => setNewWrong(e.target.value)}
+                  placeholder="blow-off"
+                  style={{ flex: 1 }}
                 />
                 <input
-                  className="input" value={newRight} onChange={e => setNewRight(e.target.value)}
-                  placeholder="blowoff" style={{ flex: 1 }}
+                  className="input"
+                  value={newRight}
+                  onChange={(e) => setNewRight(e.target.value)}
+                  placeholder="blowoff"
+                  style={{ flex: 1 }}
                 />
                 <button
-                  className="btn btn-primary" style={{ flexShrink: 0 }}
+                  className="btn btn-primary"
+                  style={{ flexShrink: 0 }}
                   onClick={() => {
-                    const w = newWrong.trim(), r = newRight.trim();
+                    const w = newWrong.trim();
+                    const r = newRight.trim();
                     if (!w || !r) return;
                     const updated = [...preferredTerms, { wrong: w, right: r }];
                     setPreferredTerms(updated);
-                    setNewWrong(''); setNewRight('');
+                    setNewWrong('');
+                    setNewRight('');
                     saveVocabulary({ preferred_terms: updated });
                   }}
                 >
@@ -736,19 +967,24 @@ export function SettingsPage() {
                 </button>
               </div>
 
-              {/* Banned terms */}
               <label className="label" style={{ marginTop: 'var(--space-lg)' }}>
                 Banned words — flagged wherever they appear
               </label>
               {bannedTerms.length > 0 && (
                 <div style={{ marginBottom: 'var(--space-sm)' }}>
                   {bannedTerms.map((b, i) => (
-                    <div key={`${b.term}-${i}`} style={{
-                      display: 'flex', alignItems: 'center', gap: 8,
-                      padding: '4px 0', fontSize: 13,
-                    }}>
+                    <div
+                      key={`${b.term}-${i}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '4px 0',
+                        fontSize: 13,
+                      }}
+                    >
                       <strong>{b.term}</strong>
-                      {b.why && <span style={{ color: 'var(--text-muted)', flex: 1 }}>— {b.why}</span>}
+                      {b.why && <span style={{ color: 'var(--color-text-tertiary)', flex: 1 }}>— {b.why}</span>}
                       {!b.why && <span style={{ flex: 1 }} />}
                       <button
                         className="btn btn-ghost btn-icon"
@@ -768,21 +1004,29 @@ export function SettingsPage() {
               )}
               <div style={{ display: 'flex', gap: 'var(--space-sm)', marginTop: 'var(--space-sm)' }}>
                 <input
-                  className="input" value={newBanned} onChange={e => setNewBanned(e.target.value)}
-                  placeholder="Word to ban" style={{ flex: 1 }}
+                  className="input"
+                  value={newBanned}
+                  onChange={(e) => setNewBanned(e.target.value)}
+                  placeholder="Word to ban"
+                  style={{ flex: 1 }}
                 />
                 <input
-                  className="input" value={newBannedWhy} onChange={e => setNewBannedWhy(e.target.value)}
-                  placeholder="Why (optional)" style={{ flex: 1 }}
+                  className="input"
+                  value={newBannedWhy}
+                  onChange={(e) => setNewBannedWhy(e.target.value)}
+                  placeholder="Reason"
+                  style={{ flex: 1 }}
                 />
                 <button
-                  className="btn btn-primary" style={{ flexShrink: 0 }}
+                  className="btn btn-primary"
+                  style={{ flexShrink: 0 }}
                   onClick={() => {
                     const t = newBanned.trim();
                     if (!t) return;
                     const updated = [...bannedTerms, { term: t, why: newBannedWhy.trim() }];
                     setBannedTerms(updated);
-                    setNewBanned(''); setNewBannedWhy('');
+                    setNewBanned('');
+                    setNewBannedWhy('');
                     saveVocabulary({ banned_terms: updated });
                   }}
                 >
@@ -794,41 +1038,73 @@ export function SettingsPage() {
 
           {/* Gemini API Key */}
           <div className="card">
-            <div className="card-header">
-              <h3><Key size={18} style={{ verticalAlign: 'middle', marginRight: 8 }} />Gemini API Key</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>Required for AI scanning, dictation, and the AI assistant. Stored server-side only — never sent back to the browser.</p>
+            <div className="card-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+              <div>
+                <h3>
+                  <Key size={18} style={{ verticalAlign: 'middle', marginRight: 8 }} />
+                  Personal Gemini API Key (Encrypted Server Vault)
+                </h3>
+                <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                  Stored encrypted on the server inside your account database — clearing browser history or cache never deletes your key.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => window.dispatchEvent(new CustomEvent('dr:open-key-guide'))}
+              >
+                <Key size={14} /> Step-by-Step Key Guide & Tester
+              </button>
             </div>
             <div className="card-body">
               {hasKey && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 'var(--space-sm)', color: 'var(--success)', fontSize: 13 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    marginBottom: 'var(--space-sm)',
+                    color: 'var(--color-success)',
+                    fontSize: 13,
+                  }}
+                >
                   <CheckCircle2 size={16} /> API key is saved and active
                 </div>
               )}
               <div style={{ display: 'flex', gap: 'var(--space-sm)' }}>
                 <input
-                  className="input"
+                  className="input mono"
                   type="password"
                   autoComplete="new-password"
                   value={geminiKey}
-                  onChange={e => setGeminiKey(e.target.value)}
-                  placeholder={hasKey ? '••••••••••• (replace existing)' : 'AIza...'}
+                  onChange={(e) => setGeminiKey(e.target.value)}
+                  placeholder={hasKey ? '••••••••••• (paste new key to replace)' : 'AIza...'}
                   style={{ flex: 1 }}
-                  onKeyDown={e => { if (e.key === 'Enter') saveGeminiKey(); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void saveGeminiKey();
+                  }}
                 />
                 <button className="btn btn-primary" onClick={saveGeminiKey} disabled={savingKey || !geminiKey.trim()}>
                   {savingKey ? <Loader2 size={16} className="spin" /> : <Save size={16} />}
                 </button>
               </div>
-              <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
-                Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-primary)' }}>aistudio.google.com</a>. The paid tier is recommended for production use.
-              </p>
             </div>
           </div>
 
           {/* Save button */}
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <button className="btn btn-primary btn-lg" onClick={savePreferences} disabled={saving}>
-              {saving ? <><Loader2 size={16} className="spin" style={{ marginRight: 8 }} />Saving...</> : <><Save size={16} style={{ marginRight: 8 }} />Save Preferences</>}
+              {saving ? (
+                <>
+                  <Loader2 size={16} className="spin" style={{ marginRight: 8 }} />
+                  Saving...
+                </>
+              ) : (
+                <>
+                  <Save size={16} style={{ marginRight: 8 }} />
+                  Save Workspace Settings
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -837,43 +1113,68 @@ export function SettingsPage() {
       {/* ── RESOURCE CODES TAB ── */}
       {activeTab === 'resourcecodes' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
-          <div style={{ background: 'var(--color-info-light)', border: '1px solid var(--color-info-border)', borderRadius: 'var(--radius-md)', padding: 'var(--space-md)', fontSize: 13, color: 'var(--color-info)' }}>
+          <div
+            style={{
+              background: 'var(--color-info-light)',
+              border: '1px solid var(--color-info-border)',
+              borderRadius: 'var(--radius-md)',
+              padding: 'var(--space-md)',
+              fontSize: 13,
+              color: 'var(--color-info)',
+            }}
+          >
             <strong>Custom Resource Codes</strong> are added to the resource table dropdowns alongside the built-in PMWeb codes. Enter a description and the next available code number will be auto-assigned.
           </div>
 
-          {/* Custom Labor Codes */}
           <div className="card">
             <div className="card-header">
               <h3>Custom Labor Codes</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>Added to the manpower resource dropdown (LL- codes). {DEFAULT_MANPOWER.length} built-in + {customLabor.length} custom.</p>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Added to the manpower resource dropdown (LL- codes). {DEFAULT_MANPOWER.length} built-in + {customLabor.length} custom.
+              </p>
             </div>
             <div className="card-body">
               {customLabor.length === 0 && (
-                <p style={{ fontSize: 13, color: 'var(--text-muted)', fontStyle: 'italic', marginBottom: 'var(--space-sm)' }}>No custom labor codes added yet.</p>
+                <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', fontStyle: 'italic', marginBottom: 'var(--space-sm)' }}>
+                  No custom labor codes added yet.
+                </p>
               )}
-              <TagList items={customLabor} onRemove={v => setCustomLabor(prev => prev.filter(c => c !== v))} />
-              <AddRow value={newLaborDesc} onChange={setNewLaborDesc} onAdd={addCustomLabor} placeholder="e.g., Grade Checker" />
+              <TagList items={customLabor} onRemove={(v) => setCustomLabor((prev) => prev.filter((c) => c !== v))} />
+              <AddRow value={newLaborDesc} onChange={setNewLaborDesc} onAdd={addCustomLabor} placeholder="Grade Checker" />
             </div>
           </div>
 
-          {/* Custom Equipment Codes */}
           <div className="card">
             <div className="card-header">
               <h3>Custom Equipment Codes</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>Added to the equipment resource dropdown (LE- codes). {DEFAULT_EQUIPMENT.length} built-in + {customEquipment.length} custom.</p>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Added to the equipment resource dropdown (LE- codes). {DEFAULT_EQUIPMENT.length} built-in + {customEquipment.length} custom.
+              </p>
             </div>
             <div className="card-body">
               {customEquipment.length === 0 && (
-                <p style={{ fontSize: 13, color: 'var(--text-muted)', fontStyle: 'italic', marginBottom: 'var(--space-sm)' }}>No custom equipment codes added yet.</p>
+                <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', fontStyle: 'italic', marginBottom: 'var(--space-sm)' }}>
+                  No custom equipment codes added yet.
+                </p>
               )}
-              <TagList items={customEquipment} onRemove={v => setCustomEquipment(prev => prev.filter(c => c !== v))} />
-              <AddRow value={newEquipDesc} onChange={setNewEquipDesc} onAdd={addCustomEquipment} placeholder="e.g., Vacuum Excavator" />
+              <TagList items={customEquipment} onRemove={(v) => setCustomEquipment((prev) => prev.filter((c) => c !== v))} />
+              <AddRow value={newEquipDesc} onChange={setNewEquipDesc} onAdd={addCustomEquipment} placeholder="Vacuum Excavator" />
             </div>
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <button className="btn btn-primary btn-lg" onClick={saveResourceCodes} disabled={saving}>
-              {saving ? <><Loader2 size={16} className="spin" style={{ marginRight: 8 }} />Saving...</> : <><Save size={16} style={{ marginRight: 8 }} />Save Resource Codes</>}
+              {saving ? (
+                <>
+                  <Loader2 size={16} className="spin" style={{ marginRight: 8 }} />
+                  Saving...
+                </>
+              ) : (
+                <>
+                  <Save size={16} style={{ marginRight: 8 }} />
+                  Save Resource Codes
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -882,54 +1183,91 @@ export function SettingsPage() {
       {/* ── TEMPLATES TAB ── */}
       {activeTab === 'templates' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
-
-          {/* Built-in templates */}
           <div className="card">
             <div className="card-header">
               <h3>Built-In Templates</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>Standard construction activity templates. Always available, not editable.</p>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Standard construction activity templates. Always available, not editable.
+              </p>
             </div>
             <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
-              {BUILTIN_TEMPLATES.map(t => (
-                <div key={t.id} style={{ padding: 'var(--space-sm) var(--space-md)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
-                  <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', marginBottom: 2 }}>{t.name}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t.body}</div>
+              {BUILTIN_TEMPLATES.map((t) => (
+                <div
+                  key={t.id}
+                  style={{
+                    padding: 'var(--space-sm) var(--space-md)',
+                    background: 'var(--color-bg)',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--color-text-primary)', marginBottom: 2 }}>
+                    {t.name}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>{t.body}</div>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Custom templates */}
           <div className="card">
             <div className="card-header">
               <h3>Your Custom Templates</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>Saved activity text snippets. Use ___ for blanks you fill in later.</p>
+              <p style={{ fontSize: 13, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+                Saved activity text snippets. Use ___ for blanks you fill in later.
+              </p>
             </div>
             <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
               {userTemplates.length === 0 && (
-                <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>No custom templates yet. Add one below.</p>
+                <p style={{ color: 'var(--color-text-tertiary)', fontSize: 13 }}>
+                  No custom templates yet. Add one below.
+                </p>
               )}
-              {userTemplates.map(t => (
-                <div key={t.id} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 'var(--space-sm)', padding: 'var(--space-sm) var(--space-md)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
+              {userTemplates.map((t) => (
+                <div
+                  key={t.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: 'var(--space-sm)',
+                    padding: 'var(--space-sm) var(--space-md)',
+                    background: 'var(--color-bg)',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                  }}
+                >
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', marginBottom: 2 }}>{t.name}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t.body}</div>
+                    <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--color-text-primary)', marginBottom: 2 }}>
+                      {t.name}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>{t.body}</div>
                   </div>
-                  <button className="btn btn-danger" style={{ padding: '4px 8px', flexShrink: 0 }} onClick={() => deleteTemplate(t.id)} aria-label="Delete template">
+                  <button
+                    className="btn btn-danger"
+                    style={{ padding: '4px 8px', flexShrink: 0 }}
+                    onClick={() => deleteTemplate(t.id)}
+                    aria-label="Delete template"
+                  >
                     <Trash2 size={14} />
                   </button>
                 </div>
               ))}
 
-              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 'var(--space-md)' }}>
+              <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 'var(--space-md)' }}>
                 <label className="label">Add New Template</label>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
-                  <input className="input" value={newTplName} onChange={e => setNewTplName(e.target.value)} placeholder="Template name (e.g., Vault Excavation)" />
+                  <input
+                    className="input"
+                    value={newTplName}
+                    onChange={(e) => setNewTplName(e.target.value)}
+                    placeholder="Template name (Vault Excavation)"
+                  />
                   <textarea
                     className="input"
                     rows={3}
                     value={newTplBody}
-                    onChange={e => setNewTplBody(e.target.value)}
+                    onChange={(e) => setNewTplBody(e.target.value)}
                     placeholder="Template text... use ___ for placeholders"
                     style={{ resize: 'vertical' }}
                   />
@@ -950,13 +1288,50 @@ export function SettingsPage() {
 
 function TagList({ items, onRemove }: { items: string[]; onRemove: (v: string) => void }) {
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-xs)', minHeight: 44, padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
-      {items.length === 0 && <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>None yet</span>}
-      {items.map(item => (
-        <span key={item} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 10px', background: 'var(--accent-primary)', color: '#fff', borderRadius: 20, fontSize: 12, fontWeight: 500 }}>
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: 'var(--space-xs)',
+        minHeight: 44,
+        padding: 'var(--space-sm)',
+        background: 'var(--color-bg)',
+        borderRadius: 'var(--radius-md)',
+        border: '1px solid var(--color-border)',
+      }}
+    >
+      {items.length === 0 && <span style={{ color: 'var(--color-text-tertiary)', fontSize: 13 }}>None yet</span>}
+      {items.map((item) => (
+        <span
+          key={item}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '4px 10px',
+            background: 'var(--color-surface)',
+            color: 'var(--color-text-primary)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 12,
+            fontWeight: 500,
+          }}
+        >
           {item}
-          <button onClick={() => onRemove(item)} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: 0, lineHeight: 1, opacity: 0.8 }} aria-label={`Remove ${item}`}>
-            <X size={11} />
+          <button
+            type="button"
+            onClick={() => onRemove(item)}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: 'var(--color-text-tertiary)',
+              cursor: 'pointer',
+              padding: 0,
+              lineHeight: 1,
+            }}
+            aria-label={`Remove ${item}`}
+          >
+            <X size={12} />
           </button>
         </span>
       ))}
@@ -964,18 +1339,33 @@ function TagList({ items, onRemove }: { items: string[]; onRemove: (v: string) =
   );
 }
 
-function AddRow({ value, onChange, onAdd, placeholder }: { value: string; onChange: (v: string) => void; onAdd: () => void; placeholder: string }) {
+function AddRow({
+  value,
+  onChange,
+  onAdd,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onAdd: () => void;
+  placeholder: string;
+}) {
   return (
     <div style={{ display: 'flex', gap: 'var(--space-sm)', marginTop: 'var(--space-sm)' }}>
       <input
         className="input"
         value={value}
-        onChange={e => onChange(e.target.value)}
+        onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         style={{ flex: 1 }}
-        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); onAdd(); } }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            onAdd();
+          }
+        }}
       />
-      <button className="btn btn-primary" onClick={onAdd} style={{ flexShrink: 0 }}>
+      <button type="button" className="btn btn-primary" onClick={onAdd} style={{ flexShrink: 0 }}>
         <Plus size={16} />
       </button>
     </div>

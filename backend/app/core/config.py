@@ -45,7 +45,7 @@ GEMINI_THINKING_LEVEL: str = os.environ.get("GEMINI_THINKING_LEVEL", "HIGH")
 NARRATIVE_API_BASE: str = os.environ.get("NARRATIVE_API_BASE", "").strip()
 NARRATIVE_API_KEY: str = os.environ.get("NARRATIVE_API_KEY", "").strip()
 NARRATIVE_MODEL: str = os.environ.get("NARRATIVE_MODEL", "").strip()
-NARRATIVE_SECOND_PASS: bool = os.environ.get("NARRATIVE_SECOND_PASS", "true").lower() in ("1", "true", "yes")
+NARRATIVE_SECOND_PASS: bool = os.environ.get("NARRATIVE_SECOND_PASS", "false").lower() in ("1", "true", "yes")
 
 SECRET_KEY: str = os.environ.get("SECRET_KEY", "dev-secret-key-change-in-production")
 DEBUG: bool = os.environ.get("DEBUG", "false").lower() == "true"

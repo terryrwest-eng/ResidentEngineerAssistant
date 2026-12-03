@@ -27,6 +27,9 @@ from typing import Any
 from fastapi import Depends, APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.core.paths import data_dir, settings_file
+from app.core.user_context import current_user_id
+from app.core.gemini_client import is_user_gemini_key_required, resolve_active_gemini_key
+from app.services import auth_db
 
 logger = logging.getLogger(__name__)
 from app.core.auth import require_user
@@ -64,6 +67,42 @@ BUILTIN_TEMPLATES: list[dict[str, str]] = [
 DEFAULT_COMPANIES = [
     "OHL NA", "SRK Eng", "AR Concrete", "Brino Builders",
     "NorCal Pipeline", "City of San Diego", "Jacobs", "RJ Noble",
+]
+
+PMWEB_ALL_COMPANIES = [
+    "OHL NA",
+    "City of San Diego",
+    "Jacobs",
+    "SRK Eng",
+    "AR Concrete",
+    "Brino Builders",
+    "NorCal Pipeline",
+    "RJ Noble",
+    "Picket Fences",
+    "HKA-Tech",
+    "AECOM",
+    "HDR Engineering INC",
+    "Stantec Consulting Services Inc",
+    "Kleinfelder Inc.",
+    "Twining",
+    "NV5 Inc",
+    "Badger Daylighting Corp",
+    "Cascade Environmental",
+    "Paleo Solutions Inc.",
+    "Kiewit Infrastructure West Co.",
+    "PCL Construction, Inc.",
+    "Shimmick Construction Company, Inc.",
+    "Flatiron West Inc",
+    "W. A. Rasic Construction",
+    "Sukut Construction LLC",
+    "Filanc Construction",
+    "J. R. Filanc Construction Co.",
+]
+
+DEFAULT_KEY_STREETS = [
+    "Rose Canyon", "Marian Bear", "Town Centre", "Genesee", "Nobel",
+    "Executive", "Renaissance", "Governor", "SR-52", "I-805",
+    "UTC", "Morena", "Regents", "La Jolla", "Eastgate", "Campus Point",
 ]
 
 DEFAULT_MANPOWER = [
@@ -141,6 +180,20 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # report's own project name; this is only the fallback for a report that has
     # none, so there is one place to change it — the project name itself.
     "word_filename_prefix": "Morena Conveyance North",
+    "filename_format": "{project} - Daily-{initials}-{MM-DD-YYYY}",
+    "inspector_initials": "",
+    "inspector_role": "Resident Engineer",
+    "prime_contractor": "OHL NA",
+    "include_pmweb_resources": True,
+    "inspector_start_time": "7:00 AM",
+    "inspector_stop_time": "3:30 PM",
+    "contractor_start_time": "7:00 AM",
+    "contractor_stop_time": "3:30 PM",
+    "export_save_folder_label": "",
+    "auto_deduct_lunch": True,
+    "overtime_threshold_hours": 8.0,
+    "key_streets": list(DEFAULT_KEY_STREETS),
+    "report_profile": "morena",
     "dispatch_folder_path": "",
     "tc_plan_path": "",
     # ── Standing sub crews ────────────────────────────────────────────────────
@@ -254,6 +307,20 @@ class SettingsPayload(BaseModel):
     project_number: str = ""
     project_location: str = ""
     word_filename_prefix: str = "Morena Conveyance North"
+    filename_format: str = "{project} - Daily-{initials}-{MM-DD-YYYY}"
+    inspector_initials: str = ""
+    inspector_role: str = "Resident Engineer"
+    prime_contractor: str = "OHL NA"
+    include_pmweb_resources: bool = True
+    inspector_start_time: str = "7:00 AM"
+    inspector_stop_time: str = "3:30 PM"
+    contractor_start_time: str = "7:00 AM"
+    contractor_stop_time: str = "3:30 PM"
+    export_save_folder_label: str = ""
+    auto_deduct_lunch: bool = True
+    overtime_threshold_hours: float = 8.0
+    key_streets: list[str] = Field(default_factory=lambda: list(DEFAULT_KEY_STREETS))
+    report_profile: str = "morena"
 
 
 class SyncResourcesPayload(BaseModel):
@@ -313,7 +380,14 @@ def get_settings() -> dict[str, Any]:
 def update_settings(payload: SettingsPayload) -> dict[str, Any]:
     """Full settings update (except Gemini key — use /api/settings/gemini-key)."""
     data = _load()
-    data.update(payload.model_dump())
+    incoming = payload.model_dump()
+    if incoming.get("prime_contractor") and not incoming.get("default_company"):
+        incoming["default_company"] = incoming["prime_contractor"]
+    if incoming.get("inspector_start_time"):
+        incoming["default_start_time"] = incoming["inspector_start_time"]
+    if incoming.get("inspector_stop_time"):
+        incoming["default_stop_time"] = incoming["inspector_stop_time"]
+    data.update(incoming)
     _save(data)
     data.pop("gemini_api_key", None)
     return {"status": "success", "settings": data}
@@ -414,32 +488,115 @@ def get_builtin_templates() -> dict[str, Any]:
     return {"templates": BUILTIN_TEMPLATES}
 
 
+@router.get("/pmweb-catalog")
+def get_pmweb_catalog() -> dict[str, Any]:
+    """Return canonical PMWeb companies, labor codes, equipment codes, and MCN streets."""
+    return {
+        "companies": PMWEB_ALL_COMPANIES,
+        "labor_count": len(BUILTIN_LABOR),
+        "equipment_count": len(BUILTIN_EQUIPMENT),
+        "labor": sorted(BUILTIN_LABOR),
+        "equipment": sorted(BUILTIN_EQUIPMENT),
+        "default_key_streets": DEFAULT_KEY_STREETS,
+    }
+
+
 @router.post("/gemini-key")
 def save_gemini_key(payload: dict[str, Any]) -> dict[str, Any]:
     """
-    Store the Gemini API key server-side only.
-    Key is written to data/settings.json but NEVER returned to the frontend.
-    The app reads GEMINI_API_KEY from environment first; this is the fallback.
+    Store the user's personal Gemini API key encrypted in `auth.db` on the
+    persistent `/app/data` volume so clearing browser cache/history never loses it.
     """
     key = (payload.get("api_key") or "").strip()
     if not key:
         raise HTTPException(status_code=400, detail="api_key is required")
+    uid = current_user_id()
+    if not uid:
+        raise HTTPException(status_code=401, detail="Sign in to save an API key")
+    auth_db.set_user_gemini_key(uid, key)
+
+    # Remove any plaintext legacy copy from settings.json if present
     data = _load()
-    data["gemini_api_key"] = key
-    _save(data)
-    logger.info("[settings] Gemini API key updated")
-    return {"status": "success", "has_key": True}
+    if "gemini_api_key" in data:
+        data.pop("gemini_api_key", None)
+        _save(data)
+    logger.info("[settings] Encrypted Gemini API key saved for user %s", uid)
+    return {"status": "success", "has_key": True, "source": "user"}
+
+
+@router.delete("/gemini-key")
+def clear_gemini_key() -> dict[str, Any]:
+    """Remove the user's personal Gemini API key."""
+    uid = current_user_id()
+    if uid:
+        auth_db.set_user_gemini_key(uid, "")
+    data = _load()
+    if "gemini_api_key" in data:
+        data.pop("gemini_api_key", None)
+        _save(data)
+    key, source = resolve_active_gemini_key()
+    return {
+        "status": "cleared",
+        "has_key": bool(key),
+        "source": source,
+        "required": is_user_gemini_key_required(),
+    }
 
 
 @router.get("/gemini-key/status")
 def get_gemini_key_status() -> dict[str, Any]:
-    """Check if a Gemini API key is stored (does not return the key itself)."""
-    data = _load()
-    env_key = os.environ.get("GEMINI_API_KEY", "")
-    stored_key = data.get("gemini_api_key", "")
-    has_key = bool(env_key or stored_key)
-    source = "environment" if env_key else ("settings" if stored_key else "none")
-    return {"has_key": has_key, "source": source}
+    """Check if a Gemini API key is configured (never returns the raw key)."""
+    key, source = resolve_active_gemini_key()
+    masked = f"{key[:4]}...{key[-4:]}" if len(key) >= 10 else ""
+    return {
+        "has_key": bool(key),
+        "source": source,
+        "masked_preview": masked if source in ("user", "settings") else "",
+        "required": is_user_gemini_key_required(),
+    }
+
+
+@router.post("/gemini-key/verify")
+def verify_gemini_key(payload: dict[str, Any]) -> dict[str, Any]:
+    """
+    Live-test a candidate Gemini API key (or the currently saved key if omitted)
+    against Google's Gemini API, and optionally save it encrypted when valid.
+    """
+    candidate = (payload.get("api_key") or "").strip()
+    save_if_valid = bool(payload.get("save_if_valid", False))
+    if not candidate:
+        candidate, _ = resolve_active_gemini_key()
+    if not candidate:
+        raise HTTPException(status_code=400, detail="Enter an API key to test")
+
+    try:
+        from google import genai
+        import app.core.config as app_config
+
+        client = genai.Client(api_key=candidate)
+        resp = client.models.generate_content(
+            model=app_config.GEMINI_MODEL_NAME,
+            contents="Reply with OK.",
+        )
+        ok_text = (getattr(resp, "text", None) or "").strip()
+        if not ok_text:
+            raise RuntimeError("Model returned an empty response")
+    except Exception as exc:
+        logger.warning("[settings] Gemini API key verification failed: %s", exc)
+        raise HTTPException(
+            status_code=400,
+            detail=f"API key check failed: {exc}",
+        ) from exc
+
+    uid = current_user_id()
+    if save_if_valid and uid:
+        auth_db.set_user_gemini_key(uid, candidate)
+
+    return {
+        "status": "valid",
+        "saved": bool(save_if_valid and uid),
+        "masked_preview": f"{candidate[:4]}...{candidate[-4:]}" if len(candidate) >= 10 else "",
+    }
 
 
 BUILTIN_LABOR = {

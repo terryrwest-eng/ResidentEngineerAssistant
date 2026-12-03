@@ -6,8 +6,9 @@ approves it. The first account to register becomes that administrator — there
 has to be a way in before anyone exists to grant it.
 """
 
+import hmac
 import logging
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -16,7 +17,8 @@ from app.core.auth import (
     create_access_token, create_download_token, require_admin, require_user,
 )
 from app.core.auth import DOWNLOAD_TOKEN_TTL_MINUTES
-from app.services import auth_db
+from app.core.gemini_client import is_user_gemini_key_required
+from app.services import auth_db, workspaces_db
 from app.services.migrate_to_multiuser import migrate_legacy_data_to
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,19 @@ class RegisterRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=200)
+    initials: str = ""
+    invite_code: str = ""
+
+
+class UpdateProfileRequest(BaseModel):
+    name: Optional[str] = None
+    initials: Optional[str] = None
+    onboarding_completed: Optional[bool] = None
+
+
+class SignupConfigRequest(BaseModel):
+    mode: str = "approval"
+    invite_code: str = ""
 
 
 class LoginRequest(BaseModel):
@@ -49,32 +64,65 @@ async def register(request: RegisterRequest) -> dict[str, Any]:
     """
     Create an account.
 
-    Returns a token only for the first user, who is auto-approved. Everyone
-    else must wait for an administrator, so there is no token to hand back.
+    First user becomes administrator automatically. Subsequent accounts are
+    auto-approved when signup mode is 'open' or when a valid invite code is
+    supplied in 'invite' mode; otherwise they land in the admin approval queue.
     """
+    is_first = auth_db.count_users() == 0
+    auto_approve = False
+    if not is_first:
+        signup_cfg = auth_db.get_signup_config()
+        mode = signup_cfg["mode"]
+        expected_code = signup_cfg["invite_code"].strip()
+        given_code = (request.invite_code or "").strip()
+        if mode == "open":
+            auto_approve = True
+        elif mode == "invite" and expected_code:
+            if hmac.compare_digest(given_code.upper(), expected_code.upper()):
+                auto_approve = True
+            elif given_code:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invite code is not valid",
+                )
+
     try:
         user = auth_db.create_user(
-            name=request.name, email=request.email, password=request.password
+            name=request.name,
+            email=request.email,
+            password=request.password,
+            is_approved=auto_approve,
+            initials=request.initials,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
     if user['is_approved']:
-        # This is the first account. Anything already in the storage root came
-        # from the single-user version of the app, and belongs to whoever is
-        # claiming it now — there is nobody else it could belong to, and this is
-        # the only moment that is unambiguously true.
-        migration = migrate_legacy_data_to(user['id'])
-        if migration['moved']:
-            logger.info(
-                f"Adopted {len(migration['moved'])} existing items into {user['id']}"
-            )
+        migrated_items: list[str] = []
+        skipped_items: list[str] = []
+        if is_first:
+            migration = migrate_legacy_data_to(user['id'])
+            migrated_items = migration['moved']
+            skipped_items = migration['skipped'] + migration['failed']
+            if migrated_items:
+                logger.info(
+                    f"Adopted {len(migrated_items)} existing items into {user['id']}"
+                )
+        ws = workspaces_db.ensure_default_workspace_for_user(user)
+        refreshed = auth_db.get_user(user['id']) or user
+        refreshed['active_workspace'] = {
+            k: v for k, v in ws.items() if k != 'storage_abs_path'
+        }
         return {
-            'user': user,
+            'user': refreshed,
             'token': create_access_token(user['id']),
-            'message': 'Welcome — your account is the administrator for this app.',
-            'migrated': migration['moved'],
-            'migration_skipped': migration['skipped'] + migration['failed'],
+            'message': (
+                'Welcome — your account is the administrator for this app.'
+                if is_first
+                else 'Account created and ready.'
+            ),
+            'migrated': migrated_items,
+            'migration_skipped': skipped_items,
         }
 
     return {
@@ -107,6 +155,12 @@ async def login(request: LoginRequest) -> dict[str, Any]:
         )
 
     user = auth_db.get_user(row['id'])
+    if user:
+        ws = workspaces_db.ensure_default_workspace_for_user(user)
+        user = auth_db.get_user(row['id']) or user
+        user['active_workspace'] = {
+            k: v for k, v in ws.items() if k != 'storage_abs_path'
+        }
     logger.info(f"Login: {row['email']}")
     return {'user': user, 'token': create_access_token(row['id'])}
 
@@ -117,17 +171,38 @@ async def get_me(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]
     return user
 
 
+@router.put("/auth/profile")
+async def update_profile(
+    request: UpdateProfileRequest,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, Any]:
+    updated = auth_db.update_user_profile(
+        user['id'],
+        name=request.name,
+        initials=request.initials,
+        onboarding_completed=request.onboarding_completed,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail='No such user')
+    ws = workspaces_db.ensure_default_workspace_for_user(updated)
+    updated['active_workspace'] = {
+        k: v for k, v in ws.items() if k != 'storage_abs_path'
+    }
+    return {'user': updated}
+
+
 @router.get("/auth/setup-state")
 async def setup_state() -> dict[str, Any]:
     """
-    Whether anybody has registered yet.
-
-    Unauthenticated on purpose — the sign-in screen needs it before there is a
-    token, to decide whether to present "create the first account" or a plain
-    sign-in. It reveals only whether the app has been claimed, which anyone can
-    infer by trying to register anyway.
+    Whether anybody has registered yet, and which signup mode is active.
     """
-    return {'needs_first_user': auth_db.count_users() == 0}
+    cfg = auth_db.get_signup_config()
+    return {
+        'needs_first_user': auth_db.count_users() == 0,
+        'signup_mode': cfg['mode'],
+        'requires_invite_code': cfg['mode'] == 'invite' and bool(cfg['invite_code'].strip()),
+        'requires_user_gemini_key': is_user_gemini_key_required(),
+    }
 
 
 @router.get("/auth/download-token")
@@ -237,3 +312,19 @@ async def delete_user(
     if not auth_db.delete_user(user_id):
         raise HTTPException(status_code=404, detail='No such user')
     return {'message': 'Account deleted. Their data directory was left in place.'}
+
+
+@router.get("/auth/signup-config")
+async def get_signup_config(_: dict[str, Any] = Depends(require_admin)) -> dict[str, str]:
+    return auth_db.get_signup_config()
+
+
+@router.put("/auth/signup-config")
+async def update_signup_config(
+    request: SignupConfigRequest,
+    _: dict[str, Any] = Depends(require_admin),
+) -> dict[str, str]:
+    try:
+        return auth_db.set_signup_config(request.mode, request.invite_code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

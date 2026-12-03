@@ -9,6 +9,8 @@ It holds nothing else. No reports, no settings, no trackers — those live in th
 asking user's own database, which is what keeps them apart.
 """
 
+import base64
+import hashlib
 import logging
 import os
 import secrets
@@ -18,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import bcrypt
+from cryptography.fernet import Fernet, InvalidToken
 
 from app.core.paths import AUTH_DB_PATH, ensure_root_dirs
 
@@ -89,6 +92,20 @@ def init_auth_database() -> None:
                 value TEXT NOT NULL
             );
         """)
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(users)").fetchall()
+        }
+        migrations = [
+            ("initials", "TEXT NOT NULL DEFAULT ''"),
+            ("gemini_api_key_enc", "TEXT NOT NULL DEFAULT ''"),
+            ("active_workspace_id", "TEXT NOT NULL DEFAULT ''"),
+            ("onboarding_completed", "INTEGER NOT NULL DEFAULT 0"),
+        ]
+        for col_name, col_def in migrations:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
+                logger.info(f"Migrated users table: added {col_name}")
         conn.commit()
         _schema_ready = True
         logger.info(f"Auth database initialized at {AUTH_DB_PATH}")
@@ -164,18 +181,57 @@ def validate_password(password: str) -> Optional[str]:
     return None
 
 
+def derive_initials(name: str) -> str:
+    """Derive 1-4 uppercase initials from a person's full name."""
+    parts = [p for p in (name or '').strip().split() if p]
+    if not parts:
+        return ''
+    return ''.join(p[0].upper() for p in parts[:4] if p[0].isalnum())
+
+
+def _fernet_cipher() -> Fernet:
+    """Symmetric cipher derived from the persistent auth secret."""
+    digest = hashlib.sha256(get_or_create_secret().encode('utf-8')).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_secret(plain_text: str) -> str:
+    clean = (plain_text or '').strip()
+    if not clean:
+        return ''
+    return _fernet_cipher().encrypt(clean.encode('utf-8')).decode('utf-8')
+
+
+def decrypt_secret(cipher_text: str) -> str:
+    raw = (cipher_text or '').strip()
+    if not raw:
+        return ''
+    try:
+        return _fernet_cipher().decrypt(raw.encode('utf-8')).decode('utf-8')
+    except (InvalidToken, ValueError) as exc:
+        logger.warning(f"Stored encrypted secret could not be decrypted: {exc}")
+        return ''
+
+
 # ============================================
 # USERS
 # ============================================
 
 def _row_to_user(row: sqlite3.Row) -> dict[str, Any]:
-    """Shape a row for the API. Never includes the password hash."""
+    """Shape a row for the API. Never includes password hashes or raw API keys."""
+    keys = row.keys()
+    raw_initials = (row['initials'] if 'initials' in keys else '') or ''
+    enc_key = (row['gemini_api_key_enc'] if 'gemini_api_key_enc' in keys else '') or ''
     return {
         'id': row['id'],
         'name': row['name'],
+        'initials': raw_initials or derive_initials(row['name']),
         'email': row['email'],
         'role': row['role'],
         'is_approved': bool(row['is_approved']),
+        'has_gemini_key': bool(enc_key and decrypt_secret(enc_key)),
+        'active_workspace_id': (row['active_workspace_id'] if 'active_workspace_id' in keys else '') or '',
+        'onboarding_completed': bool(row['onboarding_completed']) if 'onboarding_completed' in keys else False,
         'created_at': row['created_at'],
     }
 
@@ -189,13 +245,15 @@ def count_users() -> int:
 
 
 def create_user(name: str, email: str, password: str,
-                role: str = 'user', is_approved: bool = False) -> dict[str, Any]:
+                role: str = 'user', is_approved: bool = False,
+                initials: str = '') -> dict[str, Any]:
     """
     Register a user. Raises ValueError if the email is taken.
 
     The FIRST user to register becomes an approved admin — somebody has to be
     able to approve everyone else, and there is no other way in. Every account
-    after that starts unapproved.
+    after that starts unapproved unless `is_approved=True` is passed (e.g. valid
+    invite code).
     """
     complaint = validate_password(password)
     if complaint:
@@ -211,15 +269,16 @@ def create_user(name: str, email: str, password: str,
     if first_user:
         role, is_approved = 'admin', True
 
+    resolved_initials = (initials or '').strip().upper()[:6] or derive_initials(name)
     user_id = str(uuid.uuid4())
     now = _now()
     conn = get_auth_connection()
     try:
         conn.execute(
             """INSERT INTO users
-               (id, name, email, password_hash, role, is_approved, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (user_id, name.strip(), email, hash_password(password),
+               (id, name, initials, email, password_hash, role, is_approved, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, name.strip(), resolved_initials, email, hash_password(password),
              role, 1 if is_approved else 0, now, now),
         )
         conn.commit()
@@ -340,3 +399,134 @@ def delete_user(user_id: str) -> bool:
         return cur.rowcount > 0
     finally:
         conn.close()
+
+
+# ============================================
+# PER-USER PERSISTENT PROFILE & GEMINI KEY
+# ============================================
+
+def set_user_gemini_key(user_id: str, plain_key: str) -> bool:
+    """Persist an encrypted Gemini API key in auth.db on the server volume."""
+    encrypted = encrypt_secret(plain_key)
+    conn = get_auth_connection()
+    try:
+        cur = conn.execute(
+            "UPDATE users SET gemini_api_key_enc = ?, updated_at = ? WHERE id = ?",
+            (encrypted, _now(), user_id),
+        )
+        conn.commit()
+        if cur.rowcount:
+            logger.info(f"Updated persistent Gemini API key for user {user_id}")
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def get_user_gemini_key(user_id: str) -> str:
+    """Decrypt and return the user's personal Gemini API key, or empty string."""
+    if not user_id:
+        return ''
+    conn = get_auth_connection()
+    try:
+        row = conn.execute(
+            "SELECT gemini_api_key_enc FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if not row or not row['gemini_api_key_enc']:
+            return ''
+        return decrypt_secret(row['gemini_api_key_enc'])
+    finally:
+        conn.close()
+
+
+def update_user_profile(
+    user_id: str,
+    *,
+    name: Optional[str] = None,
+    initials: Optional[str] = None,
+    active_workspace_id: Optional[str] = None,
+    onboarding_completed: Optional[bool] = None,
+) -> Optional[dict[str, Any]]:
+    """Update non-credential user profile fields atomically."""
+    updates: list[str] = []
+    params: list[Any] = []
+    if name is not None and name.strip():
+        updates.append("name = ?")
+        params.append(name.strip())
+    if initials is not None:
+        updates.append("initials = ?")
+        params.append(initials.strip().upper()[:6])
+    if active_workspace_id is not None:
+        updates.append("active_workspace_id = ?")
+        params.append(active_workspace_id.strip())
+    if onboarding_completed is not None:
+        updates.append("onboarding_completed = ?")
+        params.append(1 if onboarding_completed else 0)
+    if not updates:
+        return get_user(user_id)
+
+    updates.append("updated_at = ?")
+    params.append(_now())
+    params.append(user_id)
+
+    conn = get_auth_connection()
+    try:
+        conn.execute(
+            f"UPDATE users SET {', '.join(updates)} WHERE id = ?",
+            tuple(params),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_user(user_id)
+
+
+def get_signup_config() -> dict[str, str]:
+    """
+    How new accounts join:
+      - 'approval' (default): admin approves in People tab
+      - 'invite': instant sign-in if matching invite code is entered (otherwise falls back to approval queue)
+      - 'open': instant sign-in for all new registrations
+    """
+    default_mode = os.environ.get("SIGNUP_MODE", "approval").strip().lower()
+    if default_mode not in ("approval", "invite", "open"):
+        default_mode = "approval"
+    default_code = os.environ.get("SIGNUP_INVITE_CODE", "").strip()
+
+    conn = get_auth_connection()
+    try:
+        rows = {
+            r["key"]: r["value"]
+            for r in conn.execute(
+                "SELECT key, value FROM auth_config WHERE key IN ('signup_mode', 'signup_invite_code')"
+            ).fetchall()
+        }
+    finally:
+        conn.close()
+
+    mode = rows.get("signup_mode") or default_mode
+    invite_code = rows.get("signup_invite_code")
+    if invite_code is None:
+        invite_code = default_code
+    return {"mode": mode, "invite_code": invite_code}
+
+
+def set_signup_config(mode: str, invite_code: str = "") -> dict[str, str]:
+    clean_mode = (mode or "approval").strip().lower()
+    if clean_mode not in ("approval", "invite", "open"):
+        raise ValueError("Signup mode must be 'approval', 'invite', or 'open'")
+    clean_code = (invite_code or "").strip()
+    conn = get_auth_connection()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO auth_config (key, value) VALUES ('signup_mode', ?)",
+            (clean_mode,),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO auth_config (key, value) VALUES ('signup_invite_code', ?)",
+            (clean_code,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    logger.info(f"Updated signup config: mode={clean_mode} has_code={bool(clean_code)}")
+    return get_signup_config()

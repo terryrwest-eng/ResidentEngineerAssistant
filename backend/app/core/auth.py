@@ -23,9 +23,10 @@ from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 
-from app.core.paths import ensure_user_dirs
-from app.core.user_context import set_user_id
+from app.core.paths import ensure_workspace_dirs
+from app.core.user_context import set_user_id, set_workspace_context
 from app.services.auth_db import get_or_create_secret, get_user
+from app.services import workspaces_db
 
 logger = logging.getLogger(__name__)
 
@@ -116,16 +117,47 @@ def decode_download_token(token: str) -> Optional[str]:
 _storage_ready: set[str] = set()
 
 
-def _ensure_storage_ready(user_id: str) -> None:
-    if user_id in _storage_ready:
+def _ensure_storage_ready(storage_abs_path: str) -> None:
+    if storage_abs_path in _storage_ready:
         return
-    ensure_user_dirs(user_id)
+    ensure_workspace_dirs(storage_abs_path)
     # Imported here rather than at module scope: database.py imports the path
     # helpers, which import this module's user context, and a top-level import
     # would close that circle.
     from app.services.database import init_database
     init_database()
-    _storage_ready.add(user_id)
+    _storage_ready.add(storage_abs_path)
+
+
+def _bind_user_and_workspace(
+    request: Request,
+    user: dict[str, Any],
+    explicit_ws_id: Optional[str] = None,
+) -> dict[str, Any]:
+    req_ws = (
+        (explicit_ws_id or "").strip()
+        or (request.headers.get("X-Workspace-Id") or "").strip()
+    )
+    try:
+        ws = workspaces_db.resolve_request_workspace(user, req_ws or None)
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    set_user_id(user["id"])
+    set_workspace_context(ws["id"], ws["storage_abs_path"])
+    _ensure_storage_ready(ws["storage_abs_path"])
+
+    enriched = dict(user)
+    enriched["active_workspace_id"] = ws["id"]
+    enriched["active_workspace"] = {
+        k: v for k, v in ws.items() if k != "storage_abs_path"
+    }
+    request.state.user = enriched
+    request.state.workspace = ws
+    return enriched
 
 
 def _unauthorized(detail: str) -> HTTPException:
@@ -166,12 +198,7 @@ async def require_user(
             detail='Your account is waiting for approval',
         )
 
-    set_user_id(user_id)
-    _ensure_storage_ready(user_id)
-    # Handy for logging and for routes that want the user without re-declaring
-    # the dependency.
-    request.state.user = user
-    return user
+    return _bind_user_and_workspace(request, user)
 
 
 async def require_user_or_download_token(
@@ -180,13 +207,17 @@ async def require_user_or_download_token(
         None,
         description='Short-lived download token, for fetches that cannot send headers',
     ),
+    w: Optional[str] = Query(
+        None,
+        description='Optional workspace ID for browser/native downloads',
+    ),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
 ) -> dict[str, Any]:
     """
     As require_user, but also accepts a download token in the query string.
 
-    Only the export routes use this. It exists because Android hands the export
-    URL to the system browser, which cannot send an Authorization header — see
+    Only the export and photo stream routes use this. Android hands export URLs
+    to the system browser, which cannot send an Authorization header — see
     create_download_token. Everything else still requires a real session.
     """
     if credentials is not None and credentials.credentials:
@@ -208,10 +239,7 @@ async def require_user_or_download_token(
             detail='Your account is waiting for approval',
         )
 
-    set_user_id(user_id)
-    _ensure_storage_ready(user_id)
-    request.state.user = user
-    return user
+    return _bind_user_and_workspace(request, user, explicit_ws_id=w)
 
 
 async def require_admin(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:

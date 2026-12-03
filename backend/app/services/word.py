@@ -140,37 +140,70 @@ def _num(value, default: float = 0.0) -> float:
 
 
 DEFAULT_FILENAME_PREFIX = "Morena Conveyance North"
+DEFAULT_FILENAME_FORMAT = "{project} - Daily-{initials}-{MM-DD-YYYY}"
 
 
-def build_report_filename(report: dict, prefix: str = "", extension: str = ".docx") -> str:
+def build_report_filename(
+    report: dict,
+    prefix: str = "",
+    extension: str = ".docx",
+    filename_format: str = "",
+    initials: str = "",
+) -> str:
     """
-    Build the saved-report filename in the convention the project already uses:
+    Build the saved-report filename from the workspace's chosen pattern.
 
-        <project name> - Daily-TW-07-28-2026.docx
+    Supported tokens in `filename_format`:
+      {project}, {contract}, {initials}, {inspector}, {MM-DD-YYYY}, {YYYY-MM-DD}, {shift}
 
-    matching the finished reports in `Daily Reports/`. The date is MM-DD-YYYY,
-    zero-padded.
-
-    The name comes from the REPORT'S OWN project name, so renaming the project
-    renames the files and there is only one place to change it. `prefix`
-    (settings: word_filename_prefix) is only a fallback for reports that have no
-    project name set, and DEFAULT_FILENAME_PREFIX backs that up in turn.
+    Defaults to `<project name> - Daily-TW-MM-DD-YYYY.docx` when `filename_format`
+    and `initials` are omitted, preserving legacy MCN filing conventions 100%.
     """
     gen = report.get("general") or {}
-    raw_date = gen.get("report_date") or ""
+    raw_date = (gen.get("report_date") or "").strip()
     try:
-        date_part = datetime.strptime(raw_date, "%Y-%m-%d").strftime("%m-%d-%Y")
+        dt = datetime.strptime(raw_date, "%Y-%m-%d")
+        mm_dd_yyyy = dt.strftime("%m-%d-%Y")
+        yyyy_mm_dd = dt.strftime("%Y-%m-%d")
     except (ValueError, TypeError):
-        date_part = raw_date or "unknown-date"
+        mm_dd_yyyy = raw_date or "unknown-date"
+        yyyy_mm_dd = raw_date or "unknown-date"
 
     project = (gen.get("project_name") or "").strip()
     label = project or (prefix or "").strip() or DEFAULT_FILENAME_PREFIX
+    contract = (gen.get("project_number") or "").strip() or "Contract"
+    inspector = (
+        (gen.get("inspector_name") or "").strip()
+        or (gen.get("resident_engineer") or "").strip()
+        or "Inspector"
+    )
+    resolved_initials = (initials or "").strip()
+    if not resolved_initials:
+        # Derive from inspector/RE only if custom filename_format was supplied;
+        # otherwise keep 'TW' default for backward compatibility with existing tests.
+        if filename_format:
+            parts = [p for p in inspector.split() if p and p[0].isalnum()]
+            resolved_initials = "".join(p[0].upper() for p in parts[:4]) or "RE"
+        else:
+            resolved_initials = "TW"
 
-    name = f"{label} - Daily-TW-{date_part}{extension}"
+    shift_label = (gen.get("shift") or "").strip() or "Day"
+    pattern = (filename_format or "").strip() or DEFAULT_FILENAME_FORMAT
 
-    # Strip anything Windows/macOS reject in a filename, so a stray character in
-    # the prefix cannot produce an unsaveable name.
-    return re.sub(r'[<>:"/\\|?*]', "", name)
+    rendered = (
+        pattern.replace("{project}", label)
+        .replace("{contract}", contract)
+        .replace("{initials}", resolved_initials)
+        .replace("{inspector}", inspector)
+        .replace("{MM-DD-YYYY}", mm_dd_yyyy)
+        .replace("{YYYY-MM-DD}", yyyy_mm_dd)
+        .replace("{shift}", shift_label)
+    )
+    if not rendered.lower().endswith(extension.lower()):
+        rendered = f"{rendered}{extension}"
+
+    # Strip anything Windows/macOS reject in a filename.
+    return re.sub(r'[<>:"/\\|?*]', "", rendered).strip()
 
 
 def _format_number(val) -> str:
@@ -789,10 +822,10 @@ def build_report_preview(report: dict) -> dict:
     invisible until someone compares a printed report against the screen it was
     approved on.
     """
-    from app.services.report_profiles import get_profile
+    from app.services.report_profiles import profile_for_report
 
     gen = report.get("general") or {}
-    profile = get_profile(gen.get("project_name") or "")
+    profile = profile_for_report(report)
 
     if profile.renderer == "tecolote":
         from app.services.word_tecolote import build_tecolote_content

@@ -17,7 +17,9 @@ from fastapi import Depends, APIRouter, HTTPException, Query, Request
 
 
 from app.core.paths import data_dir
+from app.core.user_context import current_user_id
 from app.models.report import ReportModel, ReportIndexModel
+from app.services.pmweb_mappings import split_work_area
 from app.services.database import (
     save_report,
     get_report,
@@ -76,11 +78,14 @@ async def create_report(request: Request):
     _normalize_activities(report_dict)
     allow_duplicate = bool(report_dict.pop("allow_duplicate", False))
 
-    # NOTE: do not assign an id here. The duplicate-date guard below only runs
-    # when the report has no id yet, so minting one early silently disables it
-    # and lets a new report overwrite a day that was already written.
+    ws = getattr(request.state, "workspace", None) or {}
+    caller = getattr(request.state, "user", None) or {}
+    if ws.get("role") == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer role is read-only in this workspace")
 
     now = datetime.utcnow().isoformat()
+    caller_id = caller.get("id", "")
+    caller_name = caller.get("name", "")
 
     if not report_dict.get("id"):
         general = report_dict.get("general") or {}
@@ -90,26 +95,38 @@ async def create_report(request: Request):
         if not allow_duplicate:
             existing = find_report_by_date(report_date, project_name)
             if existing:
-                logger.info(
-                    f"Refusing to create a second report for {report_date!r} "
-                    f"(project {project_name!r}) — {existing['id']} already exists"
-                )
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error": "report_exists_for_date",
-                        "existing_id": existing["id"],
-                        "report_date": report_date,
-                        "project_name": project_name,
-                        "message": "A report already exists for this date.",
-                    },
-                )
+                # On shared team workspaces, only warn if the existing report was written
+                # by the same inspector (or has no author stamp yet).
+                full_existing = get_report(existing["id"]) or {}
+                existing_author = full_existing.get("author_id") or ""
+                same_author = (not ws.get("is_shared")) or (not existing_author) or (existing_author == caller_id)
+                if same_author:
+                    logger.info(
+                        f"Refusing to create a second report for {report_date!r} "
+                        f"(project {project_name!r}) — {existing['id']} already exists"
+                    )
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "error": "report_exists_for_date",
+                            "existing_id": existing["id"],
+                            "report_date": report_date,
+                            "project_name": project_name,
+                            "message": "A report already exists for this date.",
+                        },
+                    )
 
         report_dict["id"] = str(uuid.uuid4())
         report_dict["created_at"] = now
     else:
         report_dict.setdefault("created_at", now)
 
+    if caller_id and not report_dict.get("author_id"):
+        report_dict["author_id"] = caller_id
+    if caller_name and not report_dict.get("author_name"):
+        report_dict["author_name"] = caller_name
+    if caller_name:
+        report_dict["updated_by_name"] = caller_name
     report_dict["updated_at"] = now
 
     file_path = save_report(report_dict)
@@ -163,6 +180,11 @@ async def update_report(report_id: str, request: Request):
     Accepts raw JSON — no Pydantic validation.
     Overwrites both the SQLite index and the JSON file.
     """
+    ws = getattr(request.state, "workspace", None) or {}
+    caller = getattr(request.state, "user", None) or {}
+    if ws.get("role") == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer role is read-only in this workspace")
+
     # Verify report exists
     existing = get_report(report_id)
     if not existing:
@@ -172,6 +194,12 @@ async def update_report(report_id: str, request: Request):
     _normalize_activities(report_dict)
     report_dict["id"] = report_id
     report_dict["created_at"] = existing.get("created_at", datetime.utcnow().isoformat())
+    if existing.get("author_id"):
+        report_dict["author_id"] = existing["author_id"]
+    if existing.get("author_name"):
+        report_dict["author_name"] = existing["author_name"]
+    if caller.get("name"):
+        report_dict["updated_by_name"] = caller["name"]
 
     file_path = save_report(report_dict)
     logger.info(f"Updated report {report_id} → {file_path}")
@@ -180,10 +208,14 @@ async def update_report(report_id: str, request: Request):
 
 
 @router.delete("/reports/{report_id}")
-async def delete_report_by_id(report_id: str):
+async def delete_report_by_id(report_id: str, request: Request):
     """
     Delete a report from both SQLite and the filesystem.
     """
+    ws = getattr(request.state, "workspace", None) or {}
+    if ws.get("role") == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer role is read-only in this workspace")
+
     success = delete_report(report_id)
     if not success:
         raise HTTPException(status_code=404, detail="Report not found")
@@ -223,22 +255,26 @@ configure.
 """
 
 def _context_path() -> str:
-    """Which report the Chrome extension should auto-fill, per user. Was a
-    module constant; it now resolves inside the calling user's directory so two
-    people using the extension do not overwrite each other's context."""
+    """Per-user extension context inside the active workspace directory so two
+    teammates sharing a workspace never overwrite each other's extension pick."""
+    uid = current_user_id()
+    if uid:
+        return os.path.join(data_dir(), f"extension_context_{uid}.json")
     return os.path.join(data_dir(), "extension_context.json")
 
 
 def _read_context() -> dict:
-    try:
-        with open(_context_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return {"report_id": data.get("report_id") or None}
-    except FileNotFoundError:
-        return {"report_id": None}
-    except Exception as exc:
-        logger.warning(f"[extension] Could not read context: {exc}")
-        return {"report_id": None}
+    paths_to_check = [_context_path(), os.path.join(data_dir(), "extension_context.json")]
+    for p in paths_to_check:
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return {"report_id": data.get("report_id") or None}
+        except FileNotFoundError:
+            continue
+        except Exception as exc:
+            logger.warning(f"[extension] Could not read context {p}: {exc}")
+    return {"report_id": None}
 
 
 def _write_context(report_id: str | None) -> None:
@@ -392,16 +428,7 @@ async def get_activities_consolidated(report_id: str):
     company_aliases = {"OHLA": "OHL NA", "ohla": "OHL NA", "Ohla": "OHL NA"}
 
     for act in activities:
-        work_area = act.get("work_area", "")
-        parts = [p.strip() for p in work_area.split(" - ")]
-
-        location = parts[0] if len(parts) >= 1 else work_area
-        company = parts[1] if len(parts) >= 2 else ""
-        title = parts[2] if len(parts) >= 3 else ""
-
-        # If only 2 parts, second might be the title (no company)
-        # But user confirmed format is always Location - Company - Title
-        # So we keep the 3-part split
+        location, company, title = split_work_area(act)
 
         # Normalize company aliases
         company = company_aliases.get(company, company)

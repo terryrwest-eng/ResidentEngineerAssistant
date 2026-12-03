@@ -69,9 +69,9 @@ export function ResourceTable({
   type,
   rows,
   onChange,
-  companyOptions = FALLBACK_COMPANIES,
-  defaultStartTime = '7:00 AM',
-  defaultStopTime = '3:30 PM',
+  companyOptions,
+  defaultStartTime,
+  defaultStopTime,
   defaultHours,
   defaultCompany,
 }: ResourceTableProps) {
@@ -79,23 +79,58 @@ export function ResourceTable({
   const confirm = useConfirm();
   const isPhone = useMediaQuery(PHONE_QUERY);
 
-  // Load custom resource codes from settings and merge with hardcoded defaults
+  // Load workspace settings (PMWeb resource inclusion, custom codes, contractor times, prime contractor, companies)
   const [customCodes, setCustomCodes] = useState<string[]>([]);
+  const [masterItems, setMasterItems] = useState<string[]>([]);
+  const [includePmwebResources, setIncludePmwebResources] = useState<boolean>(true);
+  const [workspaceContractorStart, setWorkspaceContractorStart] = useState<string>('7:00 AM');
+  const [workspaceContractorStop, setWorkspaceContractorStop] = useState<string>('3:30 PM');
+  const [workspacePrimeCompany, setWorkspacePrimeCompany] = useState<string>(DEFAULT_COMPANY);
+  const [workspaceCompanies, setWorkspaceCompanies] = useState<string[]>([]);
+
   useEffect(() => {
     settingsApi.get()
       .then(s => {
         const codes = isManpower
           ? (s.custom_resource_codes?.labor || [])
           : (s.custom_resource_codes?.equipment || []);
+        const master = isManpower
+          ? (s.master_lists?.manpower || [])
+          : (s.master_lists?.equipment || []);
         setCustomCodes(codes);
-        console.debug(`[ResourceTable] Loaded ${codes.length} custom ${type} codes`);
+        setMasterItems(master);
+        setIncludePmwebResources(s.include_pmweb_resources !== false);
+        if (s.contractor_start_time || s.default_start_time) {
+          setWorkspaceContractorStart(s.contractor_start_time || s.default_start_time);
+        }
+        if (s.contractor_stop_time || s.default_stop_time) {
+          setWorkspaceContractorStop(s.contractor_stop_time || s.default_stop_time);
+        }
+        if (s.prime_contractor || s.default_company) {
+          setWorkspacePrimeCompany(s.prime_contractor || s.default_company);
+        }
+        if (Array.isArray(s.companies) && s.companies.length > 0) {
+          setWorkspaceCompanies(s.companies);
+        }
+        console.debug(`[ResourceTable] Loaded workspace resource config (${codes.length} custom ${type} codes)`);
       })
-      .catch(err => console.warn('[ResourceTable] Failed to load custom codes:', err));
+      .catch(err => console.warn('[ResourceTable] Failed to load workspace resource config:', err));
   }, [isManpower, type]);
 
-  const options = isManpower
-    ? Array.from(new Set([...DEFAULT_MANPOWER, ...customCodes]))
-    : Array.from(new Set([...DEFAULT_EQUIPMENT, ...customCodes]));
+  const effectiveStartTime = defaultStartTime || workspaceContractorStart;
+  const effectiveStopTime = defaultStopTime || workspaceContractorStop;
+  const effectivePrimeCompany = defaultCompany || workspacePrimeCompany;
+  const resolvedCompanyOptions =
+    companyOptions && companyOptions.length > 0
+      ? companyOptions
+      : workspaceCompanies.length > 0
+        ? workspaceCompanies
+        : FALLBACK_COMPANIES;
+
+  const baseResourcePool = includePmwebResources
+    ? (isManpower ? DEFAULT_MANPOWER : DEFAULT_EQUIPMENT)
+    : masterItems;
+  const options = Array.from(new Set([...baseResourcePool, ...customCodes]));
 
   // --- Multi-select state ---
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
@@ -107,8 +142,8 @@ export function ResourceTable({
 
   // --- Bulk apply state ---
   const [bulkHours, setBulkHours] = useState(defaultHours ? String(defaultHours) : '');
-  const [bulkStartTime, setBulkStartTime] = useState(defaultStartTime);
-  const [bulkStopTime, setBulkStopTime] = useState(defaultStopTime);
+  const [bulkStartTime, setBulkStartTime] = useState(effectiveStartTime);
+  const [bulkStopTime, setBulkStopTime] = useState(effectiveStopTime);
   const [bulkCompany, setBulkCompany] = useState(defaultCompany || '');
   const [bulk3rdParty, setBulk3rdParty] = useState(false);
   const [bulkEW, setBulkEW] = useState(false);
@@ -118,19 +153,18 @@ export function ResourceTable({
   // Track initial mount to avoid overwriting user edits on first render
   const isFirstRenderRef = useRef(true);
 
-  // Sync bulk apply defaults when props change (manpower → equipment cascade).
-  // Skips the initial mount so we don't clobber initial state.
+  // Sync bulk apply defaults when props or workspace defaults change.
   useEffect(() => {
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false;
       return;
     }
-    console.debug(`[ResourceTable:${type}] Defaults cascaded — start=${defaultStartTime}, stop=${defaultStopTime}, hrs=${defaultHours}, co=${defaultCompany}`);
-    setBulkStartTime(defaultStartTime);
-    setBulkStopTime(defaultStopTime);
+    console.debug(`[ResourceTable:${type}] Defaults cascaded — start=${effectiveStartTime}, stop=${effectiveStopTime}, hrs=${defaultHours}, co=${defaultCompany}`);
+    setBulkStartTime(effectiveStartTime);
+    setBulkStopTime(effectiveStopTime);
     if (defaultHours !== undefined) setBulkHours(String(defaultHours));
     if (defaultCompany !== undefined) setBulkCompany(defaultCompany);
-  }, [defaultStartTime, defaultStopTime, defaultHours, defaultCompany, type]);
+  }, [effectiveStartTime, effectiveStopTime, defaultHours, defaultCompany, type]);
 
   // Ensure every row has a unique ID — rows loaded from saved reports
   // may lack IDs, causing updateRow (id === undefined) to match ALL rows.
@@ -152,9 +186,9 @@ export function ResourceTable({
           name: '',
           qty: 0,
           hours: 0,
-          start_time: defaultStartTime,
-          stop_time: defaultStopTime,
-          company: DEFAULT_COMPANY,
+          start_time: effectiveStartTime,
+          stop_time: effectiveStopTime,
+          company: effectivePrimeCompany,
           classification: '',
           is_3rd_party: false,
           is_extra_work: false,
@@ -168,9 +202,9 @@ export function ResourceTable({
           description: '',
           qty: 0,
           hours: defaultHours || 0,
-          start_time: defaultStartTime,
-          stop_time: defaultStopTime,
-          company: defaultCompany || DEFAULT_COMPANY,
+          start_time: effectiveStartTime,
+          stop_time: effectiveStopTime,
+          company: effectivePrimeCompany,
           is_3rd_party: false,
           is_extra_work: false,
           is_consultant: false,
@@ -288,8 +322,8 @@ export function ResourceTable({
 
     // Reset bulk fields
     setBulkHours('');
-    setBulkStartTime(defaultStartTime);
-    setBulkStopTime(defaultStopTime);
+    setBulkStartTime(effectiveStartTime);
+    setBulkStopTime(effectiveStopTime);
     setBulkCompany('');
     setBulk3rdParty(false);
     setBulkEW(false);
@@ -346,7 +380,7 @@ export function ResourceTable({
             autoComplete="off"
           />
           <datalist id={`company-opts-bulk-${type}`}>
-            {companyOptions.map((co, i) => <option key={i} value={co} />)}
+            {resolvedCompanyOptions.map((co, i) => <option key={i} value={co} />)}
           </datalist>
         </td>
         <td data-label="Flags" style={{ ...cellStyle, textAlign: 'center' }}>
@@ -439,7 +473,7 @@ export function ResourceTable({
                         idx={idx}
                         type={type}
                         options={options}
-                        companyOptions={companyOptions}
+                        companyOptions={resolvedCompanyOptions}
                         isSelected={false}
                         onToggleSelect={() => undefined}
                         onUpdate={(field, value) => updateRow(row.id, field, value)}
@@ -532,7 +566,7 @@ export function ResourceTable({
                 idx={idx}
                 type={type}
                 options={options}
-                companyOptions={companyOptions}
+                companyOptions={resolvedCompanyOptions}
                 isSelected={selectedRows.has(idx)}
                 onToggleSelect={() => toggleSelection(idx)}
                 onUpdate={(field, value) => updateRow(row.id, field, value)}

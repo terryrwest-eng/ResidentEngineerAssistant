@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.routers import reports, auth, export, ai, trackers, settings, weather, pdf_search, schedule, dispatches, backfill, interview, conversation
+from app.routers import reports, auth, export, ai, trackers, settings, weather, pdf_search, schedule, dispatches, backfill, interview, conversation, tasks, email_assistant, workspaces, photos, extension_dist
 
 # --- Logging ---
 logging.basicConfig(
@@ -24,6 +24,7 @@ logger = logging.getLogger("daily-reporter")
 # --- Data directories (single source of truth: app.core.paths) ---
 from app.core.paths import ROOT_DIR, ensure_root_dirs  # noqa: E402
 from app.services.auth_db import init_auth_database  # noqa: E402
+from app.services.workspaces_db import init_workspaces_schema  # noqa: E402
 
 ensure_root_dirs()
 
@@ -32,10 +33,8 @@ ensure_root_dirs()
 async def lifespan(app: FastAPI):
     """Startup / shutdown lifecycle."""
     logger.info("Starting Daily Reporter V3 backend...")
-    # Only the identity store is created here. Each user's own database lives
-    # inside their directory and is created on their first authenticated
-    # request — there is no single database to initialize at startup any more.
     init_auth_database()
+    init_workspaces_schema()
     logger.info("Auth database initialized.")
     logger.info(f"Storage root: {ROOT_DIR}")
     yield
@@ -82,9 +81,14 @@ app.include_router(schedule.router)
 app.include_router(dispatches.router)
 app.include_router(backfill.router)
 app.include_router(interview.router)
-
-
 app.include_router(conversation.router)
+app.include_router(tasks.router)
+app.include_router(email_assistant.router)
+app.include_router(workspaces.router)
+app.include_router(photos.router)
+app.include_router(extension_dist.router)
+
+
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint."""

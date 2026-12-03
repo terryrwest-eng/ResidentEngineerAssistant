@@ -257,6 +257,132 @@ async function clearPMWeb() {
     }
 }
 
+// Force-enable and click Delete on the current PMWeb record (even if Withdrawn)
+async function deletePMWebRecord() {
+    const deleteBtn = document.getElementById('deleteRecordBtn');
+    if (!confirm('⚠️ Permanently delete this PMWeb record and free its Record #?\n\nCopy the record first if you still need its photos.')) {
+        return;
+    }
+
+    deleteBtn.textContent = '⏳ Deleting...';
+    deleteBtn.disabled = true;
+
+    try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+        if (!tab.url.includes('pmweb.com')) {
+            alert('Please navigate to PMWeb first!');
+            deleteBtn.textContent = '🗑️ Delete PMWeb Record (Even if Withdrawn)';
+            deleteBtn.disabled = false;
+            return;
+        }
+
+        await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            files: ['injected.js'],
+            world: 'MAIN'
+        });
+
+        await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: () => {
+                window.dispatchEvent(new CustomEvent('PMWEB_DELETE_RECORD_TRIGGER'));
+            },
+            world: 'MAIN'
+        });
+
+        deleteBtn.textContent = '✓ Delete Sent!';
+        setTimeout(() => {
+            deleteBtn.textContent = '🗑️ Delete PMWeb Record (Even if Withdrawn)';
+            deleteBtn.disabled = false;
+        }, 2000);
+    } catch (e) {
+        console.error('Delete record error:', e);
+        alert(`Error: ${e.message}`);
+        deleteBtn.textContent = '🗑️ Delete PMWeb Record (Even if Withdrawn)';
+        deleteBtn.disabled = false;
+    }
+}
+
+async function submitAllDraftReports() {
+    const btn = document.getElementById('submitAllDraftsBtn');
+    if (!confirm('Submit all Draft daily reports in PMWeb through the Workflow tab?')) {
+        return;
+    }
+    if (btn) {
+        btn.textContent = '⏳ Submitting Drafts...';
+        btn.disabled = true;
+    }
+    try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab || !tab.url || !tab.url.includes('pmweb.com')) {
+            alert('Please navigate to PMWeb first!');
+            return;
+        }
+        await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            files: ['injected.js'],
+            world: 'MAIN'
+        });
+        await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: () => {
+                window.dispatchEvent(new CustomEvent('PMWEB_SUBMIT_ALL_DRAFTS_TRIGGER'));
+            },
+            world: 'MAIN'
+        });
+        if (btn) btn.textContent = '✓ Started! Watch PMWeb...';
+    } catch (e) {
+        console.error('Submit all drafts error:', e);
+        alert(`Error: ${e.message}`);
+    } finally {
+        setTimeout(() => {
+            if (btn) {
+                btn.textContent = '✅ Submit All Draft Reports';
+                btn.disabled = false;
+            }
+        }, 2500);
+    }
+}
+
+async function submitSingleDraftReport() {
+    const btn = document.getElementById('submitSingleDraftBtn');
+    if (btn) {
+        btn.textContent = '⏳ Submitting...';
+        btn.disabled = true;
+    }
+    try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab || !tab.url || !tab.url.includes('pmweb.com')) {
+            alert('Please navigate to a PMWeb Daily Report first!');
+            return;
+        }
+        await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            files: ['injected.js'],
+            world: 'MAIN'
+        });
+        await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: () => {
+                window.dispatchEvent(new CustomEvent('PMWEB_SUBMIT_SINGLE_DRAFT_TRIGGER'));
+            },
+            world: 'MAIN'
+        });
+        if (btn) btn.textContent = '✓ Submitted!';
+    } catch (e) {
+        console.error('Submit single draft error:', e);
+        alert(`Error: ${e.message}`);
+    } finally {
+        setTimeout(() => {
+            if (btn) {
+                btn.textContent = '📤 Submit This Draft Report';
+                btn.disabled = false;
+            }
+        }, 2500);
+    }
+}
+
 // ============================================
 // Activities (OnSite) — Fetch & Fill
 // ============================================
@@ -693,6 +819,7 @@ function renderActiveReport(report) {
         : 'No activities on this report';
 }
 
+/** Returns true when the app took the pick, false when it did not. */
 async function selectReport(reportId) {
     const report = pickerReports.find(r => r.id === reportId);
     try {
@@ -702,8 +829,11 @@ async function selectReport(reportId) {
         renderActiveReport(report);
         renderReportList();
         console.log('[picker] Selected report', reportId);
+        return true;
     } catch (e) {
         console.error('[picker] Could not select report', e);
+        alert(`Could not select ${report ? fmtPickerDate(report.report_date) : 'that report'}: ${e.message}`);
+        return false;
     }
 }
 
@@ -988,7 +1118,9 @@ async function runQueueNext() {
         return;
     }
 
-    await selectReport(item.id);                       // the app's context follows the queue
+    // the app's context follows the queue; if it would not, Auto-Fill would fill
+    // this record from the report selected before, so the run stops here
+    if (!(await selectReport(item.id))) return;
     const recordInput = document.getElementById('recordNumInput');
     const shiftSelect = document.getElementById('shiftSelect');
     if (recordInput) recordInput.value = item.record;
@@ -1148,12 +1280,48 @@ async function getActiveReportId() {
     return null;
 }
 
+async function loadExtensionWorkspaceBar() {
+    if (!API_BASE) return;
+    const status = await PMCore.getExtensionStatus(API_BASE, showTokenPrompt);
+    const box = document.getElementById('workspaceBox');
+    const readout = document.getElementById('userReadout');
+    const select = document.getElementById('workspaceSelect');
+    if (!status || !box || !select) return;
+
+    box.style.display = 'block';
+    if (readout && status.user) {
+        readout.textContent = `Operator: ${status.user.name} (${status.user.email})`;
+    }
+    select.innerHTML = '';
+    (status.workspaces || []).forEach((ws) => {
+        const opt = document.createElement('option');
+        opt.value = ws.id;
+        opt.textContent = ws.project_number ? `${ws.name} (${ws.project_number})` : ws.name;
+        if (ws.id === status.active_workspace_id) opt.selected = true;
+        select.appendChild(opt);
+    });
+    select.onchange = async () => {
+        const nextId = select.value;
+        if (!nextId) return;
+        select.disabled = true;
+        try {
+            await PMCore.switchWorkspace(API_BASE, nextId, showTokenPrompt);
+            await loadReportPicker();
+        } catch (err) {
+            alert(err.message || 'Could not switch workspace');
+        } finally {
+            select.disabled = false;
+        }
+    };
+}
+
 // Initialize on popup open
 document.addEventListener('DOMContentLoaded', () => {
-    checkConnection().then(connected => {
+    checkConnection().then(async (connected) => {
         if (connected) {
             const autoBtn = document.getElementById('autoFillBtn');
             if (autoBtn) autoBtn.disabled = false;
+            await loadExtensionWorkspaceBar();
         }
         // Needs API_BASE, which checkConnection resolves.
         loadReportPicker();
@@ -1172,6 +1340,12 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('fetchBtn').addEventListener('click', fetchData);
     document.getElementById('fillBtn').addEventListener('click', fillPMWeb);
     document.getElementById('clearBtn').addEventListener('click', clearPMWeb);
+    const deleteRecordBtn = document.getElementById('deleteRecordBtn');
+    if (deleteRecordBtn) deleteRecordBtn.addEventListener('click', deletePMWebRecord);
+    const submitAllDraftsBtn = document.getElementById('submitAllDraftsBtn');
+    if (submitAllDraftsBtn) submitAllDraftsBtn.addEventListener('click', submitAllDraftReports);
+    const submitSingleDraftBtn = document.getElementById('submitSingleDraftBtn');
+    if (submitSingleDraftBtn) submitSingleDraftBtn.addEventListener('click', submitSingleDraftReport);
     document.getElementById('fetchActBtn').addEventListener('click', fetchActivities);
     document.getElementById('fillActBtn').addEventListener('click', fillActivities);
     document.getElementById('fillNotesBtn').addEventListener('click', fillNotesOnly);

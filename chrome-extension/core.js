@@ -27,15 +27,48 @@ var PMCore = (function () {
      * 401 or 403, which needs a different fix from "the server is down".
      */
     async function apiFetch(url, options, onUnauthorized) {
-        const token = await getAuthToken();
+        const stored = await chrome.storage.local.get(['apiToken', 'activeWorkspaceId']);
+        const token = stored.apiToken || '';
+        const wsId = stored.activeWorkspaceId || '';
         const opts = options || {};
         const headers = Object.assign({}, opts.headers || {});
         if (token) headers['Authorization'] = `Bearer ${token}`;
+        if (wsId) headers['X-Workspace-Id'] = wsId;
         const resp = await fetch(url, Object.assign({}, opts, { headers }));
         if ((resp.status === 401 || resp.status === 403) && typeof onUnauthorized === 'function') {
             onUnauthorized();
         }
         return resp;
+    }
+
+    async function getExtensionStatus(apiBase, onUnauthorized) {
+        try {
+            const resp = await apiFetch(`${apiBase}/api/extension/status`, {}, onUnauthorized);
+            if (!resp.ok) return null;
+            const status = await resp.json();
+            if (status && status.active_workspace_id) {
+                await chrome.storage.local.set({
+                    activeWorkspaceId: status.active_workspace_id,
+                    workspaceKeyStreets: status.key_streets || [],
+                });
+            }
+            return status;
+        } catch (e) {
+            console.log('Extension status check failed.', e);
+            return null;
+        }
+    }
+
+    async function switchWorkspace(apiBase, workspaceId, onUnauthorized) {
+        const resp = await apiFetch(`${apiBase}/api/workspaces/${workspaceId}/switch`, {
+            method: 'POST',
+        }, onUnauthorized);
+        if (!resp.ok) {
+            throw new Error(`Could not switch workspace (HTTP ${resp.status})`);
+        }
+        await chrome.storage.local.set({ activeWorkspaceId: workspaceId });
+        await chrome.storage.local.remove(['pmwebRows', 'pmwebRowsMeta', 'selectedReportId']);
+        return await resp.json();
     }
 
     /** One request with a time limit, for probing whether an address answers. */
@@ -106,11 +139,19 @@ var PMCore = (function () {
      * in place is how the wrong report's crew ends up in PMWeb.
      */
     async function setContextReport(apiBase, reportId, onUnauthorized) {
-        await apiFetch(`${apiBase}/api/extension/context`, {
+        const resp = await apiFetch(`${apiBase}/api/extension/context`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ report_id: reportId }),
         }, onUnauthorized);
+        // A refused POST leaves the app's context on the report picked before,
+        // and Auto-Fill reads that context. Recording the new pick here anyway
+        // is how PMWeb could be filled from the previous report, so nothing
+        // below runs unless the app took it.
+        if (!resp.ok) {
+            throw new Error(`the app did not take the new report (HTTP ${resp.status}), `
+                + 'so the pick was not recorded');
+        }
         const stored = await chrome.storage.local.get(['pmwebRowsMeta']);
         const meta = stored.pmwebRowsMeta;
         if (meta && meta.reportId && meta.reportId !== reportId) {
@@ -244,23 +285,28 @@ var PMCore = (function () {
         ['campus point', 'Campus Point'],
     ];
 
-    function placesIn(text) {
+    function placesIn(text, extraStreets) {
         const hay = String(text || '').toLowerCase();
         const out = [];
-        PLACES.forEach(([needle, name]) => {
-            if (hay.indexOf(needle) >= 0 && out.indexOf(name) < 0) out.push(name);
+        const customPairs = Array.isArray(extraStreets)
+            ? extraStreets
+                .filter((s) => typeof s === 'string' && s.trim())
+                .map((s) => [s.trim().toLowerCase(), s.trim()])
+            : [];
+        customPairs.concat(PLACES).forEach(([needle, name]) => {
+            if (needle && hay.indexOf(needle) >= 0 && out.indexOf(name) < 0) out.push(name);
         });
         return out;
     }
 
-    function shortLocation(loc, activities) {
-        let found = placesIn(loc);
+    function shortLocation(loc, activities, extraStreets) {
+        let found = placesIn(loc, extraStreets);
         if (!found.length) {
             // Some reports carry no location at all - 2026-04-21 is empty -
             // but the activities still name where the work was.
             const fromActs = (activities || [])
                 .map(a => (a.location || '') + ' ' + (a.title || '')).join(' ');
-            found = placesIn(fromActs);
+            found = placesIn(fromActs, extraStreets);
         }
         if (found.length) return found.join(', ');
         // Nothing recognised. 2025-11-11 is just "SDG&E trench" - short
@@ -314,6 +360,78 @@ var PMCore = (function () {
         'Night': '🌑 Night'
     };
 
+    // ── Day Type on the Additional Information tab ───────────────────────────
+    //
+    // Terry, 2026-10-10: "if i charge time to a saturday or daytime sunday, or
+    // holiday then there should be a report but one the third tab over in pm
+    // web the drop down box gets changed to non-working day." A Sunday night
+    // shift is a working night - the City's WHITEBOOK 1-2 allows night work
+    // Sunday through Thursday - so only a Sunday day shift is non-working.
+    //
+    // The holidays are the City's list in WHITEBOOK 1-2 "Holiday" (the 2015
+    // and 2021 editions carry the same list). A holiday that falls on a
+    // Saturday makes the Friday before a holiday too; one that falls on a
+    // Sunday makes the Monday after a holiday too. Dates are worked in UTC so
+    // the browser's time zone cannot move them a day.
+
+    function nthWeekday(year, month, weekday, n) {      // month 0-11, weekday 0 = Sunday
+        const first = new Date(Date.UTC(year, month, 1)).getUTCDay();
+        return new Date(Date.UTC(year, month, 1 + ((weekday - first + 7) % 7) + (n - 1) * 7));
+    }
+
+    function lastWeekday(year, month, weekday) {
+        const last = new Date(Date.UTC(year, month + 1, 0));
+        return new Date(Date.UTC(year, month, last.getUTCDate() - ((last.getUTCDay() - weekday + 7) % 7)));
+    }
+
+    function cityHolidays(year) {
+        const days = {};
+        const put = (dt, name) => { days[dt.toISOString().slice(0, 10)] = name; };
+        [[0, 1, "New Year's Day"], [2, 31, 'Cesar Chavez Day'], [6, 4, 'Independence Day'],
+         [10, 11, 'Veterans Day'], [11, 25, 'Christmas Day']].forEach(([month, day, name]) => {
+            const dt = new Date(Date.UTC(year, month, day));
+            put(dt, name);
+            if (dt.getUTCDay() === 6) put(new Date(Date.UTC(year, month, day - 1)), name + ' (observed)');
+            if (dt.getUTCDay() === 0) put(new Date(Date.UTC(year, month, day + 1)), name + ' (observed)');
+        });
+        put(nthWeekday(year, 0, 1, 3), 'Martin Luther King Day');
+        put(nthWeekday(year, 1, 1, 3), "Presidents' Day");
+        put(lastWeekday(year, 4, 1), 'Memorial Day');
+        put(nthWeekday(year, 8, 1, 1), 'Labor Day');
+        put(nthWeekday(year, 10, 4, 4), 'Thanksgiving Day');
+        return days;
+    }
+
+    /**
+     * The Day Type value for PMWeb and the reason for it, from the report date
+     * ("2026-05-17") and the shift picked for this run. With no usable date it
+     * falls back to the server's weekday answer and says so in the console.
+     */
+    function pmwebDayType(reportDate, shift, serverSaysWorking) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(reportDate || ''));
+        if (!m) {
+            console.warn('Day Type: the report has no usable date (' + reportDate
+                + '), so the weekday value from the server is used');
+            return {
+                value: serverSaysWorking ? '1 -Working Day' : '2 -Non-Working Day',
+                reason: 'no report date'
+            };
+        }
+        const year = parseInt(m[1], 10);
+        // a New Year's Day on a Saturday makes December 31 of the year before a holiday
+        const holiday = cityHolidays(year)[reportDate] || cityHolidays(year + 1)[reportDate];
+        if (holiday) return { value: '2 -Non-Working Day', reason: holiday };
+        const weekday = new Date(Date.UTC(year, parseInt(m[2], 10) - 1, parseInt(m[3], 10))).getUTCDay();
+        if (weekday === 6) return { value: '2 -Non-Working Day', reason: 'Saturday' };
+        if (weekday === 0) {
+            if (shift === 'Night' || shift === 'Evening') {
+                return { value: '1 -Working Day', reason: 'Sunday ' + shift.toLowerCase() + ' shift' };
+            }
+            return { value: '2 -Non-Working Day', reason: 'Sunday day shift' };
+        }
+        return { value: '1 -Working Day', reason: 'weekday' };
+    }
+
     /**
      * Everything injected.js needs for the five phases, from the /pmweb-full
      * bundle and the record number, shift and resource mode for this run.
@@ -323,9 +441,11 @@ var PMCore = (function () {
     function buildFullPayload(fullData, opts) {
         const recordCode = `${opts.recordNum} ${opts.shift}`;   // "1470 Day"
         const shiftValue = SHIFT_VALUES[opts.shift] || `☀️ ${opts.shift}`;
-        const dayTypeValue = fullData.general.is_working_day
-            ? '1 -Working Day'
-            : '2 -Non-Working Day';
+        const dayType = pmwebDayType(fullData.general.report_date, opts.shift,
+                                     fullData.general.is_working_day);
+        const dayTypeValue = dayType.value;
+        console.log(`📅 Day Type for ${fullData.general.report_date} (${opts.shift}): `
+            + `${dayTypeValue} - ${dayType.reason}`);
 
         const times = militaryPair(
             fullData.general.start_time || fullData.general.start_time_military,
@@ -497,10 +617,11 @@ var PMCore = (function () {
 
     return {
         getAuthToken, apiFetch, getApiBase,
+        getExtensionStatus, switchWorkspace,
         getContextReportId, setContextReport, loadReports,
         fetchFullData, fetchResourceRows, fetchActivityRows, storeResourceRows,
         fmtPickerDate, fmtShift, describeRows,
-        buildFullPayload, militaryPair, shortLocation,
+        buildFullPayload, militaryPair, shortLocation, pmwebDayType,
         loadQueue, saveQueue, queueHas, toggleQueueItem, nextInQueue,
         applyRunResult, applyStoredLastRun,
         htmlToPlainText, clearTimesheetFields,

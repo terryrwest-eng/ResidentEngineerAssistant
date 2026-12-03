@@ -10,7 +10,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  authApi, clearSession, getStoredUser, getToken, onSessionEnded, storeSession,
+  authApi,
+  clearSession,
+  getStoredUser,
+  getToken,
+  onSessionEnded,
+  storeSession,
+  updateStoredUser,
   type AuthUser,
 } from '@/lib/authClient';
 import { AuthContext } from '@/lib/authContext';
@@ -28,6 +34,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // expired token, or an account deleted while it was open.
   useEffect(() => onSessionEnded(() => setUser(null)), []);
 
+  const refreshUser = useCallback(async (): Promise<AuthUser | null> => {
+    if (!getToken()) return null;
+    const fresh = await authApi.me();
+    setUser(fresh);
+    updateStoredUser(fresh);
+    return fresh;
+  }, []);
+
   // Confirm the stored token is still good. Without this a revoked or expired
   // session would look signed-in until the first data request happened to fail.
   useEffect(() => {
@@ -41,11 +55,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const token = getToken();
         if (token) storeSession(token, fresh);
       })
-      .catch(() => {
+      .catch(err => {
         if (cancelled) return;
-        // 401 already cleared the session via the interceptor; a 403 (awaiting
-        // approval) means signed in but not usable — either way, back to the
-        // sign-in screen, which explains the pending case.
+        console.warn('[auth] Initial session check rejected:', err);
         clearSession();
         setUser(null);
       })
@@ -63,16 +75,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(result.user);
   }, []);
 
-  const register = useCallback(async (name: string, email: string, password: string) => {
-    const result = await authApi.register(name, email, password);
-    // Only the first account comes back with a token; everyone else waits for
-    // approval, so there is no session to establish yet.
-    if (result.token) {
-      storeSession(result.token, result.user);
-      setUser(result.user);
-    }
-    return result;
-  }, []);
+  const register = useCallback(
+    async (
+      name: string,
+      email: string,
+      password: string,
+      options?: { initials?: string; inviteCode?: string },
+    ) => {
+      const result = await authApi.register(name, email, password, options);
+      if (result.token) {
+        storeSession(result.token, result.user);
+        setUser(result.user);
+      }
+      return result;
+    },
+    [],
+  );
 
   const signOut = useCallback(() => {
     clearSession();
@@ -80,8 +98,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, isLoading, signIn, register, signOut }),
-    [user, isLoading, signIn, register, signOut],
+    () => ({ user, isLoading, signIn, register, refreshUser, signOut }),
+    [user, isLoading, signIn, register, refreshUser, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

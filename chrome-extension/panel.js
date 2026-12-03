@@ -37,6 +37,8 @@
         selectedId: null,
         queue: { items: [] },
         open: true,
+        photoStop: false,
+        pageRun: false,
     };
 
     // ── Small helpers ────────────────────────────────────────────────────────
@@ -543,6 +545,62 @@
         setStatus(`Cleared ${n} timesheet field(s) on this page.`, 'ok');
     }
 
+    async function deleteRecord(confirmed) {
+        if (!confirmed) { show('delete-record-confirm', true); return; }
+        show('delete-record-confirm', false);
+        if (!(await pageReady())) return;
+        sendToPage('PMWEB_DELETE_RECORD_TRIGGER', null);
+        setStatus('Deleting this PMWeb record and freeing its Record #...', 'busy');
+    }
+
+    async function clearNote() {
+        if (!(await pageReady())) return;
+        sendToPage('PMWEB_CLEAR_NOTE_TRIGGER', null);
+        setStatus('Deleting note(s) on the Notes tab...', 'busy');
+    }
+
+    async function refileSingleRecord(confirmed) {
+        if (!confirmed) { show('refile-single-confirm', true); return; }
+        show('refile-single-confirm', false);
+        if (!(await pageReady())) return;
+        sendToPage('PMWEB_REFILE_SINGLE_TRIGGER', null);
+        setStatus('Refiling this record: copying to Draft, clearing note, withdrawing & deleting original...', 'busy');
+    }
+
+    async function refileBatchRecords(confirmed) {
+        if (!confirmed) { show('refile-batch-confirm', true); return; }
+        show('refile-batch-confirm', false);
+        if (!(await pageReady())) return;
+        sendToPage('PMWEB_REFILE_BATCH_TRIGGER', null);
+        setStatus('Starting Batch Refile across all bad PMWeb reports...', 'busy');
+    }
+
+    async function resetRefileBatch() {
+        if (!(await pageReady())) return;
+        sendToPage('PMWEB_REFILE_RESET_TRIGGER', null);
+        setStatus('Cleared saved Batch Refile progress.', 'ok');
+    }
+
+    async function submitSingleDraft() {
+        if (!(await pageReady())) return;
+        sendToPage('PMWEB_SUBMIT_SINGLE_DRAFT_TRIGGER', null);
+        setStatus('Submitting this Draft daily report on the Workflow tab...', 'busy');
+    }
+
+    async function submitAllDrafts(confirmed) {
+        if (!confirmed) { show('submit-all-drafts-confirm', true); return; }
+        show('submit-all-drafts-confirm', false);
+        if (!(await pageReady())) return;
+        sendToPage('PMWEB_SUBMIT_ALL_DRAFTS_TRIGGER', null);
+        setStatus('Submitting all Draft daily reports in PMWeb...', 'busy');
+    }
+
+    async function resetSubmitDrafts() {
+        if (!(await pageReady())) return;
+        sendToPage('PMWEB_SUBMIT_DRAFTS_RESET_TRIGGER', null);
+        setStatus('Cleared saved Submit Drafts progress.', 'ok');
+    }
+
     // Reads every Labor and Equipment resource PMWeb offers and saves the list
     // to the app, so new PMWeb resources can be mapped there.
     async function findResources() {
@@ -591,7 +649,247 @@
         setStatus(`Copied the report (${lines} lines). Paste it where it goes.`, 'ok');
     }
 
+    // ── Photos ───────────────────────────────────────────────────────────────
+    //
+    // Terry, 2026-10-13: "should we make the web extension handle the photos as
+    // well so you dont have to do them a few at a time". The selected report
+    // date's photos come from the photo server on this PC (the Morena job
+    // folder's 2026-10-13_photo_server.py) through background.js, and go into
+    // PMWeb's own upload box on the Attachments tab one group at a time. Each
+    // group finishes before the next is handed over: PMWeb rebuilds the upload
+    // box when a group finishes, so files dropped on the old box go nowhere.
+    // Photos whose names are already on the Attachments tab are skipped, so a
+    // second press after a stop sends only what is missing.
+
+    const PHOTO_SERVER_DEFAULT = 'http://127.0.0.1:8765';
+    const PHOTO_GROUP_FILES = 6;
+    const PHOTO_GROUP_BYTES = 25e6;
+    const PHOTO_GROUP_WAIT_MS = 15 * 60 * 1000;   // a slow uplink takes minutes per group
+    const ATTACH_GRID = 'ctl00_CPH1_DocumentAttachments_rdgDocumentAttachments';
+    const UPLOAD_INPUTS = 'input[type=file][id^="ctl00_CPH1_DocumentAttachments_rauAttachmentfile"]';
+
+    function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+    /** A message to background.js. Always resolves, to { ok: true, data } or { ok: false, error }. */
+    function background(msg) {
+        return new Promise((resolve) => {
+            chrome.runtime.sendMessage(msg, (answer) => {
+                const err = chrome.runtime.lastError;
+                if (err) { resolve({ ok: false, error: err.message }); return; }
+                resolve(answer || { ok: false, error: 'the extension background did not answer' });
+            });
+        });
+    }
+
+    function photoServer() {
+        return (($('photo-server') || {}).value || '').trim() || PHOTO_SERVER_DEFAULT;
+    }
+
+    function attachRows() {
+        return Array.from(document.querySelectorAll(`#${ATTACH_GRID} tr.rgRow, #${ATTACH_GRID} tr.rgAltRow`));
+    }
+
+    /** Every cell's text on the Attachments grid, so a file name is found whichever column holds it. */
+    function attachedNames() {
+        const names = new Set();
+        attachRows().forEach((tr) => tr.querySelectorAll('td').forEach((td) => {
+            const t = (td.textContent || '').trim();
+            if (t) names.add(t);
+        }));
+        return names;
+    }
+
+    function uploadInputs() { return Array.from(document.querySelectorAll(UPLOAD_INPUTS)); }
+
+    /** Opens a PMWeb tab by the start of its name, and waits until ready() says its content is there. */
+    async function openTab(prefix, ready) {
+        if (ready()) return true;
+        const link = Array.from(document.querySelectorAll('#ctl00_CPH1_tbsDocument .rtsUL .rtsLI a.rtsLink'))
+            .find((a) => (a.textContent || '').replace(/\s+/g, ' ').trim().indexOf(prefix) === 0);
+        if (!link) return false;
+        ['mouseover', 'mousedown', 'mouseup'].forEach((t) =>
+            link.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: 0 })));
+        link.click();
+        for (let i = 0; i < 80; i++) {
+            await sleep(250);
+            if (ready()) return true;
+        }
+        return false;
+    }
+
+    /** The number on the Attachments tab label, "Attachments (13)", or 0 when it shows none. */
+    function attachLabelCount() {
+        const link = Array.from(document.querySelectorAll('#ctl00_CPH1_tbsDocument .rtsUL .rtsLI a.rtsLink'))
+            .find((a) => /^Attachments\b/.test((a.textContent || '').replace(/\s+/g, ' ').trim()));
+        const m = link ? /\((\d+)\)/.exec(link.textContent || '') : null;
+        return m ? parseInt(m[1], 10) : 0;
+    }
+
+    /**
+     * The PMWeb record's Report Date off the Main tab: { stored, onScreen }, each
+     * "2026-01-07" or ''. stored is the value PMWeb rendered (the input's value
+     * attribute); onScreen is what the box holds now, which an Auto-Fill whose
+     * save failed can have changed without saving.
+     */
+    async function recordDate() {
+        const field = () => document.getElementById('ctl00_CPH1_dtpReportDate');
+        if (!(await openTab('Main', () => !!field()))) return { stored: '', onScreen: '' };
+        const day = (s) => (/^(\d{4}-\d{2}-\d{2})/.exec(s || '') || [])[1] || '';
+        return { stored: day(field().defaultValue), onScreen: day(field().value) };
+    }
+
+    function fileFrom(photo) {
+        const bin = atob(photo.base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new File([bytes], photo.name, { type: photo.type || 'image/jpeg' });
+    }
+
+    /** Groups of at most PHOTO_GROUP_FILES photos and PHOTO_GROUP_BYTES bytes, in order. */
+    function photoGroups(photos) {
+        const groups = [];
+        let cur = [];
+        let bytes = 0;
+        photos.forEach((p) => {
+            if (cur.length && (cur.length >= PHOTO_GROUP_FILES || bytes + (p.size || 0) > PHOTO_GROUP_BYTES)) {
+                groups.push(cur);
+                cur = [];
+                bytes = 0;
+            }
+            cur.push(p);
+            bytes += p.size || 0;
+        });
+        if (cur.length) groups.push(cur);
+        return groups;
+    }
+
+    /**
+     * Hands one group to PMWeb's upload box and waits until the Attachments grid
+     * shows it and the upload box is rebuilt. Resolves to { ok } or { ok: false, reason }.
+     */
+    async function uploadGroup(files) {
+        if (S.photoStop) return { ok: false, reason: 'stopped' };
+        const inputs = uploadInputs();
+        if (inputs.length !== 1) {
+            return { ok: false, reason: `PMWeb's upload box is not ready (${inputs.length} upload inputs on the page)` };
+        }
+        const want = attachRows().length + files.length;
+        const dt = new DataTransfer();
+        files.forEach((f) => dt.items.add(f));
+        inputs[0].files = dt.files;
+        inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+        inputs[0].dispatchEvent(new Event('change', { bubbles: true }));
+
+        const deadline = Date.now() + PHOTO_GROUP_WAIT_MS;
+        while (Date.now() < deadline) {
+            if (S.photoStop) return { ok: false, reason: 'stopped' };
+            await sleep(1000);
+            const failed = document.querySelectorAll('[id^="ctl00_CPH1_DocumentAttachments_rauAttachment"] .ruUploadFailure');
+            if (failed.length) {
+                return { ok: false, reason: 'PMWeb refused '
+                    + Array.from(failed).map((f) => (f.textContent || '').trim()).join('; ') };
+            }
+            if (attachRows().length >= want && uploadInputs().length === 1) return { ok: true };
+        }
+        return { ok: false, reason: `the group did not show on the Attachments grid within ${PHOTO_GROUP_WAIT_MS / 60000} minutes` };
+    }
+
+    async function attachPhotos() {
+        S.photoStop = false;
+        // A fill and this both drive the same tab strip. S.pageRun follows the
+        // page's progress and result events; injected.js also shows its red
+        // STOP button while a row-by-row fill runs.
+        if (S.pageRun || document.getElementById('pmweb-stop-btn')) {
+            setStatus('A fill is still running on this page. Press "Attach photos" when it has finished.', 'warn');
+            return;
+        }
+        const report = reportById(S.selectedId);
+        if (!report || !report.report_date) { setStatus('No report selected. Pick one in the Report list.', 'warn'); return; }
+        const date = report.report_date;
+
+        const rec = await recordDate();
+        if (!rec.stored) {
+            setStatus('Open the PMWeb daily report first: its Main tab and Report Date were not found on this page.', 'warn');
+            return;
+        }
+        if (rec.onScreen !== rec.stored) {
+            setStatus(`Nothing attached: the Report Date box says ${rec.onScreen || 'nothing'}, but the record is saved as `
+                + `${rec.stored}. Save the record or open it again, then press "Attach photos".`, 'error');
+            return;
+        }
+        if (rec.stored !== date) {
+            setStatus(`Nothing attached: this PMWeb record is dated ${rec.stored}, and the selected report is ${date}.`, 'error');
+            return;
+        }
+
+        const base = photoServer();
+        await chrome.storage.local.set({ photoServer: base });
+        setStatus(`Checking workspace photos for ${date}...`, 'busy');
+        const listed = await background({ type: 'PMWAP_PHOTOS_LIST', base, date });
+        if (!listed.ok) {
+            setStatus(`Photos: ${listed.error}`, 'error');
+            return;
+        }
+        const photos = listed.data || [];
+        if (!photos.length) {
+            setStatus(`No photos uploaded in your workspace for ${date}. Upload photos on the report in the app first.`, 'warn');
+            return;
+        }
+
+        if (!(await openTab('Attachments', () => uploadInputs().length === 1 && !!document.getElementById(ATTACH_GRID)))) {
+            setStatus('The Attachments tab did not open with its upload box.', 'error');
+            return;
+        }
+        // Only the grid's current page can be read. A record with more rows
+        // than the page shows would look as if photos were missing, and they
+        // would go up a second time.
+        if (attachLabelCount() > attachRows().length) {
+            setStatus(`Nothing attached: the Attachments grid shows ${attachRows().length} of its `
+                + `${attachLabelCount()} rows. Set its page size to 250, then press "Attach photos" again.`, 'error');
+            return;
+        }
+        const have = attachedNames();
+        const todo = photos.filter((p) => !have.has(p.name));
+        const already = photos.length - todo.length;
+
+        let sent = 0;
+        for (const group of photoGroups(todo)) {
+            if (S.photoStop) break;
+            setStatus(`Photos for ${date}: sending ${sent + 1} to ${sent + group.length} of ${todo.length}`
+                + (already ? ` (${already} already on the record)` : '') + '...', 'busy');
+            const files = [];
+            for (const p of group) {
+                const got = await background({ type: 'PMWAP_PHOTO_GET', base, date, name: p.name, source: p.source });
+                if (!got.ok) { setStatus(`Stopped at ${p.name}: ${got.error}. ${sent} photo(s) were sent.`, 'error'); return; }
+                files.push(fileFrom(got.data));
+            }
+            const r = await uploadGroup(files);
+            if (!r.ok) {
+                setStatus(`Photos for ${date} stopped after ${sent} of ${todo.length}: ${r.reason}. `
+                    + 'Press "Attach photos" again to send the rest.', 'error');
+                return;
+            }
+            sent += group.length;
+        }
+        if (S.photoStop) {
+            setStatus(`Photos for ${date} stopped after ${sent} of ${todo.length}. `
+                + 'Press "Attach photos" again to send the rest.', 'warn');
+            return;
+        }
+
+        const now = attachedNames();
+        const missing = photos.filter((p) => !now.has(p.name)).map((p) => p.name);
+        if (missing.length) {
+            setStatus(`Photos for ${date}: ${photos.length - missing.length} of ${photos.length} are on the Attachments tab. `
+                + `Missing ${missing.length}: ${missing.join('; ')}`, 'error');
+            return;
+        }
+        setStatus(`All ${photos.length} photos for ${date} are on the Attachments tab: ${sent} sent now`
+            + (already ? `, ${already} were already there` : '') + '.', 'ok');
+    }
+
     function stopRun() {
+        S.photoStop = true;
         sendToPage('PMWEB_STOP', null);
         setStatus('Stop sent. The run stops at its next check.', 'warn');
     }
@@ -600,11 +898,13 @@
 
     window.addEventListener('PMWEB_RUN_PROGRESS', (e) => {
         const d = e.detail || {};
+        S.pageRun = true;
         setStatus(`Auto-Fill Everything: phase ${d.phase} of ${d.total || 5}, ${d.label}.`, 'busy');
     });
 
     window.addEventListener('PMWEB_RUN_RESULT', async (e) => {
         const run = e.detail || {};
+        S.pageRun = false;
         const problems = run.problems || [];
         const what = `${run.reportDate || 'the report'}${run.recordCode ? `, record ${run.recordCode}` : ''}`;
         if (problems.length) {
@@ -621,9 +921,10 @@
         }
     });
 
-    const STEP_NAMES = { resources: 'Labor and Equipment', activities: 'Activities', notes: 'Notes' };
+    const STEP_NAMES = { resources: 'Labor and Equipment', activities: 'Activities', notes: 'Notes', deleteRecord: 'Delete record', clearNote: 'Clear note', refile: 'Refile', submitDrafts: 'Submit drafts' };
     window.addEventListener('PMWEB_STEP_RESULT', (e) => {
         const d = e.detail || {};
+        S.pageRun = false;
         const name = STEP_NAMES[d.step] || d.step;
         setStatus(`${name}: ${d.message}`, d.ok ? 'ok' : 'error');
     });
@@ -785,14 +1086,53 @@
                         button('fill-activities', 'Fill activities', `${P}-btn-primary`, () => busy('fill-activities', 'Sending...', fillActivities))),
 
                     el('h3', { className: `${P}-h3`, text: 'Notes' }),
-                    button('fill-notes', 'Fill notes', `${P}-btn-primary`, () => busy('fill-notes', 'Sending...', fillNotes)),
+                    el('div', { className: `${P}-row` },
+                        button('fill-notes', 'Fill notes', `${P}-btn-primary`, () => busy('fill-notes', 'Sending...', fillNotes)),
+                        button('clear-note', 'Clear note on Notes tab', `${P}-btn-danger`, () => busy('clear-note', 'Clearing...', clearNote))),
 
-                    el('h3', { className: `${P}-h3`, text: 'Clear' }),
+                    el('h3', { className: `${P}-h3`, text: 'Photos' }),
+                    el('p', { className: `${P}-muted`, text: 'Puts the selected report date\'s photos from the photo server '
+                        + 'on this PC on the Attachments tab. Photos already there are skipped.' }),
+                    field('photo-server', 'Photo server', el('input', { id: `${P}-photo-server`, type: 'text',
+                        placeholder: PHOTO_SERVER_DEFAULT })),
+                    button('attach-photos', 'Attach photos', `${P}-btn-primary`,
+                        () => busy('attach-photos', 'Attaching...', attachPhotos)),
+
+                    el('h3', { className: `${P}-h3`, text: 'Submit Draft Reports' }),
+                    el('p', { className: `${P}-muted`, text: 'Submits Draft daily reports in PMWeb through the Workflow tab.' }),
+                    button('submit-single', 'Submit this Draft report', `${P}-btn-primary ${P}-btn-block`, () => busy('submit-single', 'Submitting...', submitSingleDraft)),
+                    button('submit-all-drafts', 'Submit All Draft Reports', `${P}-btn-primary ${P}-btn-block`, () => submitAllDrafts(false)),
+                    el('div', { id: `${P}-submit-all-drafts-confirm`, className: `${P}-confirm`, style: 'display:none' },
+                        el('span', { text: 'Submit all Draft daily reports in PMWeb through the Workflow tab?' }),
+                        button('submit-all-drafts-yes', 'Yes, submit all drafts', `${P}-btn-primary`, () => busy('submit-all-drafts-yes', 'Submitting...', () => submitAllDrafts(true))),
+                        button('submit-all-drafts-reset', 'Reset submit progress', `${P}-btn-small`, resetSubmitDrafts),
+                        button('submit-all-drafts-no', 'Cancel', '', () => show('submit-all-drafts-confirm', false))),
+
+                    el('h3', { className: `${P}-h3`, text: 'Refile / Replace Bad Reports' }),
+                    el('p', { className: `${P}-muted`, text: 'Copies the Submitted record to a new Draft, clears the bad note on the copy, withdraws the original, deletes the original\'s note, and deletes the Withdrawn original.' }),
+                    button('refile-single', 'Copy, clear note, withdraw & delete this record', `${P}-btn-primary ${P}-btn-block`, () => refileSingleRecord(false)),
+                    el('div', { id: `${P}-refile-single-confirm`, className: `${P}-confirm`, style: 'display:none' },
+                        el('span', { text: 'Copy this record to a Draft, clear its note, withdraw the original, clear the original\'s note, and delete the Withdrawn original?' }),
+                        button('refile-single-yes', 'Yes, refile this record', `${P}-btn-danger`, () => busy('refile-single-yes', 'Refiling...', () => refileSingleRecord(true))),
+                        button('refile-single-no', 'Cancel', '', () => show('refile-single-confirm', false))),
+                    button('refile-batch', 'Batch Copy, Clear Notes, Withdraw & Delete All Bad Reports (107)', `${P}-btn-danger ${P}-btn-block`, () => refileBatchRecords(false)),
+                    el('div', { id: `${P}-refile-batch-confirm`, className: `${P}-confirm`, style: 'display:none' },
+                        el('span', { text: 'Run the automated Copy + Clear Note + Withdraw + Delete batch across all remaining bad PMWeb reports?' }),
+                        button('refile-batch-yes', 'Yes, start batch refile', `${P}-btn-danger`, () => busy('refile-batch-yes', 'Running...', () => refileBatchRecords(true))),
+                        button('refile-batch-reset', 'Reset batch progress', `${P}-btn-small`, resetRefileBatch),
+                        button('refile-batch-no', 'Cancel', '', () => show('refile-batch-confirm', false))),
+
+                    el('h3', { className: `${P}-h3`, text: 'Clear / Delete' }),
                     button('clear', 'Clear all timesheet data on this page', `${P}-btn-danger`, () => clearData(false)),
                     el('div', { id: `${P}-clear-confirm`, className: `${P}-confirm`, style: 'display:none' },
                         el('span', { text: 'Clear every visible timesheet field on this page? This cannot be undone.' }),
                         button('clear-yes', 'Yes, clear them', `${P}-btn-danger`, () => clearData(true)),
-                        button('clear-no', 'No', '', () => show('clear-confirm', false)))),
+                        button('clear-no', 'No', '', () => show('clear-confirm', false))),
+                    button('delete-record', 'Delete this PMWeb record (even if Withdrawn)', `${P}-btn-danger`, () => deleteRecord(false)),
+                    el('div', { id: `${P}-delete-record-confirm`, className: `${P}-confirm`, style: 'display:none' },
+                        el('span', { text: 'Permanently delete this PMWeb record and free its Record #? Copy the record first if you still need its photos.' }),
+                        button('delete-record-yes', 'Yes, delete this record', `${P}-btn-danger`, () => busy('delete-record-yes', 'Deleting...', () => deleteRecord(true))),
+                        button('delete-record-no', 'Cancel', '', () => show('delete-record-confirm', false)))),
 
                 section('PMWeb resources',
                     el('p', { className: `${P}-muted`, text: 'Reads every resource PMWeb offers and saves the list to the app.' }),
@@ -882,8 +1222,9 @@
 
     async function init() {
         build();
-        const st = await chrome.storage.local.get(['pmwebPanelOpen', 'resourceMode', 'lastRecordNumber', 'selectedReportId']);
+        const st = await chrome.storage.local.get(['pmwebPanelOpen', 'resourceMode', 'lastRecordNumber', 'selectedReportId', 'photoServer']);
         if (st.resourceMode) $('mode').value = st.resourceMode;
+        $('photo-server').value = st.photoServer || PHOTO_SERVER_DEFAULT;
         if (st.lastRecordNumber) $('record').value = String(st.lastRecordNumber + 1);
         S.selectedId = st.selectedReportId || null;
         if (new Date().getDay() === 1) show('monday', true);
@@ -896,6 +1237,33 @@
         // Open unless it was closed; connecting waits until it is open, so a
         // closed panel makes no requests.
         setOpen(st.pmwebPanelOpen !== false, false);
+
+        // Local Agent Command Bridge (allows Antigravity on 127.0.0.1:8766 to trigger extension runs hands-free)
+        if (/pmweb/i.test(location.hostname || '') || /\/PMWeb\//i.test(location.pathname || '')) {
+            const pollAgentBridge = async () => {
+                try {
+                    const ans = await background({
+                        type: 'PMWAP_AGENT_POLL',
+                        base: 'http://127.0.0.1:8766',
+                        state: {
+                            href: location.href,
+                            pathname: location.pathname,
+                            pageRun: !!S.pageRun
+                        }
+                    });
+                    const cmd = ans && ans.ok ? ans.data : null;
+                    if (!cmd || !cmd.action) return;
+                    if (cmd.action === 'navigate' && cmd.url) {
+                        location.href = cmd.url;
+                    } else if (cmd.action === 'event' && cmd.event) {
+                        sendToPage(cmd.event, cmd.detail || null);
+                    }
+                } catch (e) { }
+            };
+            window.addEventListener('hashchange', pollAgentBridge);
+            pollAgentBridge();
+            setInterval(pollAgentBridge, 3000);
+        }
     }
 
     init().catch((e) => console.error('[side panel] could not start', e));

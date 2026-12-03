@@ -29,8 +29,9 @@ WORKDIR /app
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy backend source
+# Copy backend source and Chrome extension source (for /api/extension/download ZIP)
 COPY backend/ ./
+COPY chrome-extension/ ./chrome-extension/
 
 # Copy built frontend into static directory
 COPY --from=frontend-build /app/frontend/dist ./static

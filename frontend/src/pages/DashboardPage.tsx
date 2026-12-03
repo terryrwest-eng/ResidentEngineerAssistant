@@ -21,6 +21,7 @@ import {
   CalendarDays,
   CheckCircle2,
   ArrowRight,
+  ArrowLeft,
   MessagesSquare,
 } from 'lucide-react';
 import { reportApi } from '@/lib/api';
@@ -82,9 +83,19 @@ export function DashboardPage() {
   return (
     <div>
       {/* Page Header */}
-      <div className="page-header">
-        <h1>Daily Reporter</h1>
-        <p>Construction Field Reporting Platform</p>
+      <div className="page-header" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          onClick={() => navigate('/')}
+          title="Back to Main App Dashboard"
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <div>
+          <h1 style={{ margin: 0 }}>Daily Reporting Dashboard</h1>
+          <p style={{ margin: '2px 0 0' }}>Create, dictate, scan, or backfill daily field reports</p>
+        </div>
       </div>
 
       {/* Today — the question you actually open this app to answer */}
