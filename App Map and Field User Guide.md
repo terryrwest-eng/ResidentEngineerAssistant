@@ -86,7 +86,7 @@ Every voice mode runs in **two steps**: Step 1 transcribes what you spoke into p
 ## 4. How to Use Every AI Assistant & Resident Engineer Tool
 
 1. **Drawing & Station Index** under **09 Specs & Calculators**, **Station Index** tab:
-   - Stores verified plan stations per workspace. Morena Conveyance North workspaces come pre-loaded with 118 drawing-verified locations covering parks, tunnels, 21 street blocks, vaults `AV-11` through `AV-15` and `BO-5` through `BO-9`, manways `#37` through `#54`, cathodic test stations `CTS-30` through `CTS-55` and `ICCP-6`, all 111 curb ramps `#229` through `#332`, and all 314 traffic loops.
+   - Stores verified plan stations per workspace. Morena Conveyance North workspaces come pre-loaded with 115 drawing-verified locations covering parks, tunnels, 21 street blocks, vaults `AV-11` through `AV-15` and `BO-5` through `BO-9`, manways `#37` through `#54`, cathodic test stations `CTS-30` through `CTS-55` and `ICCP-6`, all 111 curb ramps `#229` through `#332`, and all 314 traffic loops.
    - **Indexing Any Other Project:** Under **Upload Contract Plan Set PDF**, select your project's civil plan PDF, enter an optional page range, and click **Index Plan Stations**. Gemini 4 Carbon reads the sheets and saves your project's stations to that workspace.
    - **Inside Any Activity Card:** Typing a work location beneath `Work Area` shows one-click **Apply 48-in FM** and **Apply 30-in Brine** station buttons. Typing a multi-mile street like `Genesee Ave` without a cross street shows clickable block buttons instead of guessing a corridor station range.
 2. **Floating Report Chat** via the orange **Sparkles** button at the bottom-right of an open report:
