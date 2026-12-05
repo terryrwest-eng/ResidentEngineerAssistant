@@ -784,3 +784,6 @@ DAILY-REPORTER-V3/
   - Contract Spec & Tolerance lookup, Prior-Shift Continuity & 1-click Carry-Over, Timemark visual-stamp Photo Scanner, Senior RE & DRB Pre-Submit Audit + 4-fact Claim Shield, Drop-In Kleinfelder/Weld/Concrete/Asphalt Ticket Merger, and deduplicated Project Tracker Quantity Sync.
 - **App Map & Step-by-Step Field Guide (`AppGuidePage.tsx` at `/guide` + `App Map and Field User Guide.md`)**:
   - Built searchable in-app manual (`13 App Map & Guide`) and standalone Markdown guide covering setup, API key, Defaults Wizard, all 5 dictation modes, all AI tools, all 3 day-copy methods, Word export/submit, and complete PMWeb Chrome Extension installation & usage.
+- **Deployments & Installers**:
+  - Personal app (`DAILY-REPORTER-V3`) live on `https://residentengineerassistant-production.up.railway.app`, Windows desktop installer rebuilt (`RE Report Assistant Setup 3.2.0.exe` / `RE Report Assistant Setup.exe`), and Android APK built & downloaded (`daily-reporter-a8b9a47.apk`).
+  - Clean multi-user Team app (`C:\Users\Terry\DAILY-REPORTER-TEAM`) deployed to its own separate Railway project `Daily-Reporter-Team` (`https://daily-reporter-team-production.up.railway.app`, persistent `/app/data` volume, `REQUIRE_USER_GEMINI_KEY=true`, `SIGNUP_MODE=invite`, initial invite code `MCN-TEAM-2026`).
