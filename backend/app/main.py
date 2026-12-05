@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.routers import reports, auth, export, ai, trackers, settings, weather, pdf_search, schedule, dispatches, backfill, interview, conversation, tasks, email_assistant, workspaces, photos, extension_dist
+from app.routers import reports, auth, export, ai, trackers, settings, weather, pdf_search, schedule, dispatches, backfill, interview, conversation, tasks, email_assistant, workspaces, photos, extension_dist, station_index, re_intelligence
 
 # --- Logging ---
 logging.basicConfig(
@@ -87,6 +87,8 @@ app.include_router(email_assistant.router)
 app.include_router(workspaces.router)
 app.include_router(photos.router)
 app.include_router(extension_dist.router)
+app.include_router(station_index.router)
+app.include_router(re_intelligence.router)
 
 
 @app.get("/api/health")

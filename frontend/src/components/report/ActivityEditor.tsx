@@ -14,7 +14,7 @@
  * Clicking outside does nothing. You close it by collapsing it.
  */
 
-import { useState, useRef, useCallback, useMemo } from 'react';
+import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import { DocTally } from '@/components/ui/Doc';
 import { getProfileKey } from '@/lib/reportFlow';
 import { useReportStore } from '@/stores/reportStore';
@@ -23,6 +23,10 @@ import { AIReportAssistant } from '@/components/report/AIReportAssistant';
 import { ActivityUpdatePanel } from '@/components/report/ActivityUpdatePanel';
 import { PhoneScannerModal } from '@/components/report/PhoneScannerModal';
 import { scanApi } from '@/lib/api';
+import {
+  stationIndexApi,
+  type StationResolveResponse,
+} from '@/lib/reIntelligenceApi';
 import { getResourceMatcher } from '@/lib/resourceMatcher';
 import { applyEndTimeToRows, isEndTimeApplied, formatEndTime } from '@/lib/dispatchHelpers';
 import { findActivityGaps } from '@/lib/activityGaps';
@@ -80,6 +84,8 @@ import {
   X,
   CheckCircle2,
   SearchCheck,
+  MapPin,
+  ShieldAlert,
 } from 'lucide-react';
 
 // ============================================
@@ -237,6 +243,58 @@ export function ActivityEditor({
 
   // Collapsible resource table sections — expand only when needed
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
+  const [stationHint, setStationHint] = useState<StationResolveResponse | null>(null);
+
+  useEffect(() => {
+    if (!isExpanded) return;
+    const probe = `${activity.work_area || ''}\n${activity.summary || ''}`.trim();
+    if (probe.length < 3) {
+      setStationHint(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      stationIndexApi
+        .resolve(probe)
+        .then((res) => {
+          if (!cancelled) setStationHint(res);
+        })
+        .catch(() => {
+          if (!cancelled) setStationHint(null);
+        });
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isExpanded, activity.work_area, activity.summary]);
+
+  const claimTriggerMatch = useMemo(() => {
+    const combined = `${activity.work_area || ''}\n${activity.summary || ''}`;
+    const m = combined.match(
+      /\b(?:extra\s+work|t\s*&\s*m|time\s+and\s+material|water\s*line\s+break|water\s+main\s+break|utility\s+(?:strike|conflict|hit)|unmarked\s+(?:utility|line|conduit)|differing\s+site|stand\s*by|standing\s+by|idled?|down\s*time|rejected\s+load|shut\s*down|stop\s+work)\b/i,
+    );
+    return m ? m[0] : '';
+  }, [activity.work_area, activity.summary]);
+
+  const missingDrbFacts = useMemo(() => {
+    if (!claimTriggerMatch) return [];
+    const low = (activity.summary || '').toLowerCase();
+    const out: string[] = [];
+    if (!/\b\d{1,2}:\d{2}\s*(?:am|pm)\b/i.test(low)) {
+      out.push('Clock time the conflict, break, or standby started and ended');
+    }
+    if (!/\b(?:idled?|stood\s+by|standby|re-?tasked|moved\s+to|remained\s+working|demobilized)\b/i.test(low)) {
+      out.push('Which crew and machines stood by idle versus were re-tasked');
+    }
+    if (!/\b(?:rfi|ticket|submittal|plan|sheet|marked|dig\s*alert|usa\s+mark|pothole|spec|change\s+order)\b/i.test(low)) {
+      out.push('Objective plan sheet, DigAlert USA mark, or T&M ticket reference');
+    }
+    if (!/\b(?:directed|instructed|advised|notified|reminded|agreed\s+to\s+track|tracked\s+on\s+t&m)\b/i.test(low)) {
+      out.push('Exact field direction given by you on site');
+    }
+    return out;
+  }, [claimTriggerMatch, activity.summary]);
 
   // End time for this activity. Null means "untouched" — show whatever the first
   // closed-out activity used, so typing it once covers crews that left together.
@@ -362,6 +420,7 @@ export function ActivityEditor({
                 updates.summary = mergeDictatedSummary(activity.summary || '', data.summary_html);
               }
               if (data.work_area && !activity.work_area) updates.work_area = data.work_area;
+              if (data.stations && !activity.stations) updates.stations = data.stations;
               if (data.manpower?.length) {
                 const matcher = getResourceMatcher();
                 const proc = matcher.processManpower(data.manpower);
@@ -689,6 +748,106 @@ export function ActivityEditor({
                 />
               </div>
             </div>
+
+            {/* Live Drawing Station Lookup & Corridor Disambiguation Bar */}
+            {stationHint && (stationHint.matches.length > 0 || stationHint.ambiguous_corridors.length > 0) && (
+              <div
+                style={{
+                  marginBottom: 'var(--space-md)',
+                  padding: '8px 10px',
+                  background: 'var(--color-bg)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  fontSize: '0.76rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                {stationHint.matches.map((m) => {
+                  const fmSta =
+                    m.sta_from && m.sta_to && m.sta_from !== m.sta_to
+                      ? `${m.sta_from} to ${m.sta_to}`
+                      : m.sta_from;
+                  const brineSta =
+                    m.brine_from && m.brine_to && m.brine_from !== m.brine_to
+                      ? `${m.brine_from} to ${m.brine_to}`
+                      : m.brine_from;
+                  return (
+                    <div
+                      key={m.id}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <MapPin size={13} style={{ color: 'var(--color-accent)', flexShrink: 0 }} />
+                        <strong>{m.name}</strong>
+                        {m.sheets && (
+                          <span className="mono" style={{ color: 'var(--color-text-tertiary)' }}>
+                            [{m.sheets}]
+                          </span>
+                        )}
+                      </span>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        {fmSta && activity.stations !== fmSta && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ fontSize: '0.7rem', padding: '2px 8px' }}
+                            onClick={() => handleChange('stations', fmSta)}
+                          >
+                            Apply {m.brine_from ? `48-in FM (${fmSta})` : fmSta}
+                          </button>
+                        )}
+                        {brineSta && activity.stations !== brineSta && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ fontSize: '0.7rem', padding: '2px 8px', border: '1px solid var(--color-border)' }}
+                            onClick={() => handleChange('stations', brineSta)}
+                          >
+                            Apply 30-in Brine ({brineSta})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {stationHint.ambiguous_corridors.map((amb) => (
+                  <div key={amb.street} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <div style={{ color: 'var(--color-warning)', fontWeight: 600 }}>
+                      {amb.street} spans multiple plan sheets — pick the specific block or intersection instead of guessing:
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {amb.candidates.map((cand) => {
+                        const segSta =
+                          cand.sta_from && cand.sta_to && cand.sta_from !== cand.sta_to
+                            ? `${cand.sta_from} to ${cand.sta_to}`
+                            : cand.sta_from;
+                        return (
+                          <button
+                            key={cand.id}
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ fontSize: '0.7rem', padding: '2px 8px', border: '1px solid var(--color-border)' }}
+                            onClick={() => {
+                              updateActivity(activity.id, {
+                                work_area: activity.work_area
+                                  ? `${cand.name} - ${activity.work_area}`
+                                  : cand.name,
+                                stations: segSta,
+                              });
+                            }}
+                          >
+                            {cand.name} ({segSta})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Summary with AI toolbar */}
             <div style={{ marginBottom: 'var(--space-lg)' }}>
@@ -1031,6 +1190,56 @@ export function ActivityEditor({
                 placeholder="Describe the work performed in this area today..."
                 style={{ minHeight: '200px' }}
               />
+
+              {/* Inline DRB Claim Shield Prompt (RE Upgrade #6) */}
+              {claimTriggerMatch && (
+                <div
+                  style={{
+                    marginTop: '8px',
+                    padding: '10px 12px',
+                    borderLeft: '3px solid var(--color-danger)',
+                    background: 'var(--color-bg)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: '0.76rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700, color: 'var(--color-danger)' }}>
+                      <ShieldAlert size={14} />
+                      DRB Claim Shield — "{claimTriggerMatch}" mentioned
+                    </span>
+                    {((activity.manpower?.length || 0) + (activity.equipment?.length || 0) > 0) &&
+                      !(activity.manpower || []).every((r) => r.is_extra_work) && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ fontSize: '0.7rem', padding: '2px 8px' }}
+                          onClick={() =>
+                            updateActivity(activity.id, {
+                              manpower: (activity.manpower || []).map((r) => ({ ...r, is_extra_work: true })),
+                              equipment: (activity.equipment || []).map((r) => ({ ...r, is_extra_work: true })),
+                            })
+                          }
+                        >
+                          Flag Activity Rows as Extra Work
+                        </button>
+                      )}
+                  </div>
+                  {missingDrbFacts.length === 0 ? (
+                    <div style={{ color: 'var(--color-success)', fontWeight: 600 }}>
+                      All 4 Dispute Review Board facts (clock times, idle vs re-tasked crew, plan/USA reference, and RE field direction) are recorded.
+                    </div>
+                  ) : (
+                    <div style={{ color: 'var(--color-text-secondary)' }}>
+                      <strong>Record while fresh for DRB protection:</strong> {missingDrbFacts.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Activity Update Panel (Smart Merge from media) */}

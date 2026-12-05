@@ -14,7 +14,7 @@
 ;   "C:\Users\Terry\AppData\Local\Programs\Inno Setup 6\ISCC.exe" "RE Report Assistant.iss"
 
 #define AppName        "RE Report Assistant"
-#define AppVersion     "3.1.0"
+#define AppVersion     "3.2.0"
 #define AppPublisher   "Terry West"
 #define AppExeName     "RE Report Assistant.exe"
 #define SourceDir      "..\dist\RE Report Assistant"

@@ -18,6 +18,9 @@ import { DuplicateDateWarning } from '@/components/report/DuplicateDateWarning';
 import { GeneralInfoForm } from '@/components/report/GeneralInfoForm';
 import { ActivityList } from '@/components/report/ActivityList';
 import { ReportPhotosPanel } from '@/components/report/ReportPhotosPanel';
+import { ContinuityBanner } from '@/components/report/ContinuityBanner';
+import { REAuditPanel } from '@/components/report/REAuditPanel';
+import { TrackerSyncModal } from '@/components/report/TrackerSyncModal';
 import { PMWebPreview } from '@/components/report/PMWebPreview';
 import { ReportChat } from '@/components/report/ReportChat';
 import { ScheduleSection } from '@/components/report/ScheduleSection';
@@ -57,6 +60,8 @@ import {
   Sparkles,
   Mic,
   FileText,
+  ShieldAlert,
+  TrendingUp,
 } from 'lucide-react';
 
 export function NewReportPage() {
@@ -114,6 +119,8 @@ export function NewReportPage() {
 
   const [showPMWeb, setShowPMWeb] = useState(false);
   const [showChat, setShowChat] = useState(false);
+  const [showAudit, setShowAudit] = useState(false);
+  const [showTrackerSync, setShowTrackerSync] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
 
   // Load existing report or create new
@@ -525,7 +532,21 @@ export function NewReportPage() {
           is another location turning up after the first pass. Saved answers are
           restored, so it continues rather than re-asking. */}
       {report && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 'var(--space-sm)' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', marginBottom: 'var(--space-sm)' }}>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowAudit(true)}
+            title="Run Senior RE & DRB pre-submit check across stations, hours, tests, and claim items"
+          >
+            <ShieldAlert size={14} /> RE & DRB Audit
+          </button>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowTrackerSync(true)}
+            title="Extract installed quantities, curb ramps, loops, punch items, and redlines into Project Trackers"
+          >
+            <TrendingUp size={14} /> Sync Trackers
+          </button>
           <button
             className="btn btn-secondary btn-sm"
             onClick={() => setFlowStage('interview')}
@@ -619,6 +640,9 @@ export function NewReportPage() {
       {/* --- Jump nav: this page is a long scroll --- */}
       <SectionNav sections={REPORT_SECTIONS} />
 
+      {/* --- Prior Shift Continuity & 1-Click Carry-Over (RE Upgrade #2) --- */}
+      <ContinuityBanner reportDate={report.general?.report_date || ''} />
+
       {/* --- General Info Form --- */}
       <div id="section-details">
         <GeneralInfoForm key={`gen-${report.id}-${revision}`} />
@@ -667,6 +691,8 @@ export function NewReportPage() {
 
       {/* --- AI Report Chat Overlay --- */}
       {showChat && <ReportChat onClose={() => setShowChat(false)} />}
+      {showAudit && <REAuditPanel onClose={() => setShowAudit(false)} />}
+      {showTrackerSync && <TrackerSyncModal onClose={() => setShowTrackerSync(false)} />}
     </Doc>
   );
 }

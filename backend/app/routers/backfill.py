@@ -46,6 +46,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 
+from app.core.config import GEMINI_THINKING_LEVEL
 from app.core.paths import backfill_dir
 from app.routers.ai import (
     _clean_json,
@@ -54,6 +55,11 @@ from app.routers.ai import (
     _get_gemini_client,
 )
 from app.services.summary_format import INSPECTOR_VOICE_RULES, clean_inspector_prose
+from app.services.station_index import (
+    build_station_prompt_context,
+    enrich_activities_with_stations,
+)
+from app.services.spec_reference import build_spec_prompt_context
 
 logger = logging.getLogger(__name__)
 from app.core.auth import require_user
@@ -851,7 +857,7 @@ def _read_timesheets(client: Any, model_name: str, image_parts: list[Any], work_
         config=genai_types.GenerateContentConfig(
             temperature=0.0,
             max_output_tokens=32768,
-            thinking_config=genai_types.ThinkingConfig(thinking_budget=8192),
+            thinking_config=genai_types.ThinkingConfig(thinking_level=GEMINI_THINKING_LEVEL),
         ),
     )
 
@@ -888,15 +894,19 @@ def _structure_timesheets(
         SUB_EMAIL_BLOCK.format(sub_email_text="\n\n---\n\n".join(notes)) if notes else ""
     )
 
-    prompt = TIMESHEET_JSON_PROMPT.format(
-        work_date=work_date,
-        scope_note=scope_note,
-        detail_note=(
-            DETAIL_NOTE_NARRATIVE if detail_level == "narrative" else DETAIL_NOTE_FACTUAL
-        ),
-        continuity_block=continuity,
-        sub_email_block=sub_email_block,
-        pass1_text=pass1_text,
+    prompt = (
+        TIMESHEET_JSON_PROMPT.format(
+            work_date=work_date,
+            scope_note=scope_note,
+            detail_note=(
+                DETAIL_NOTE_NARRATIVE if detail_level == "narrative" else DETAIL_NOTE_FACTUAL
+            ),
+            continuity_block=continuity,
+            sub_email_block=sub_email_block,
+            pass1_text=pass1_text,
+        )
+        + build_station_prompt_context(pass1_text)
+        + build_spec_prompt_context(pass1_text)
     )
 
     response = _gemini_call_with_retry(
@@ -1115,6 +1125,8 @@ def _build_report(
             flags.append(f"{label}: missing — {missing}")
         if act.get("needs_location"):
             flags.append(f"{label}: no location on the timesheet")
+
+    enrich_activities_with_stations(activities)
 
     notes_parts: list[str] = []
     if parsed.get("general_notes"):

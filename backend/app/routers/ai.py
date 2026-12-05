@@ -44,6 +44,11 @@ from app.services.summary_format import (
     shift_times,
     with_opening_times,
 )
+from app.services.station_index import (
+    build_station_prompt_context,
+    enrich_activities_with_stations,
+)
+from app.services.spec_reference import build_spec_prompt_context
 
 # Every route below requires a signed-in user, declared once here rather than on
 # each endpoint: a per-endpoint decorator is something you can forget to add,
@@ -54,50 +59,19 @@ router = APIRouter(prefix="/api/ai", tags=["ai"], dependencies=[Depends(require_
 
 
 def _gemini_call_with_retry(client: Any, model_name: str, max_retries: int = 3, **kwargs: Any) -> Any:
-    """
-    Wrapper around client.models.generate_content() with retry on 503/429.
-
-    WHY: Gemini returns 503 UNAVAILABLE during high demand spikes.
-    These are transient — a simple retry with exponential backoff fixes it.
-    """
-    from google.genai.errors import ServerError, ClientError
-
-    last_error: Exception | None = None
-    for attempt in range(max_retries):
-        try:
-            return client.models.generate_content(model=model_name, **kwargs)
-        except ServerError as exc:
-            last_error = exc
-            wait = 2 ** (attempt + 1)  # 2s, 4s, 8s
-            logger.warning(
-                f'[gemini-retry] Attempt {attempt + 1}/{max_retries} got {exc.code}. '
-                f'Retrying in {wait}s...'
-            )
-            time.sleep(wait)
-        except ClientError as exc:
-            # 429 Too Many Requests — also retryable
-            if exc.code == 429:
-                last_error = exc
-                wait = 2 ** (attempt + 1)
-                logger.warning(
-                    f'[gemini-retry] Attempt {attempt + 1}/{max_retries} got 429. '
-                    f'Retrying in {wait}s...'
-                )
-                time.sleep(wait)
-            else:
-                raise  # Non-retryable client error
-    # All retries exhausted
-    raise last_error  # type: ignore[misc]
+    """Delegate to centralized Gemini wrapper (sanitizes Gemini 4 params + Free-tier fallback)."""
+    from app.core.gemini_client import call_gemini_with_retry
+    return call_gemini_with_retry(client, model_name, max_retries=max_retries, **kwargs)
 
 
 # ============================================
 # LAZY IMPORT — Only initialize Gemini when needed
 # ============================================
 
-def _get_gemini_client(model_name: str = GEMINI_MODEL_NAME):
+def _get_gemini_client(model_name: str | None = None, *, deep: bool = False):
     """Initialize the Gemini client (resolves per-user encrypted key or server fallback)."""
     from app.core.gemini_client import get_gemini_client
-    return get_gemini_client(model_name=model_name, as_http_exception=True)
+    return get_gemini_client(model_name=model_name, deep=deep, as_http_exception=True)
 
 
 # ============================================
@@ -831,6 +805,7 @@ async def scan_notes(
         for act in activities:
             if isinstance(act, dict) and act.get('summary_html'):
                 act['summary_html'] = clean_inspector_prose(str(act['summary_html']), 'scan-notes')
+        enrich_activities_with_stations(activities)
 
         logger.info(f'[scan-notes] total activities: {len(activities)}')
         return ScanResponse(activities=activities)
@@ -1020,6 +995,7 @@ RULES:
 {STANDARD_EXTRACTION_RULES}
 
 {DICTATION_SHAPE_RULES}
+{build_station_prompt_context(raw_transcription)}{build_spec_prompt_context(raw_transcription)}
 TRANSCRIPTION TO PARSE:
 \"\"\"
 {raw_transcription}
@@ -1030,6 +1006,7 @@ Return JSON:
     "activities": [
         {{
             "work_area": "Location - Company - Work Type",
+            "stations": "",
             "start_time": "",
             "end_time": "",
             "summary_html": "• Bullet from transcription.\\n• Another bullet from transcription.",
@@ -1054,6 +1031,7 @@ Return JSON:
 
         data = _clean_json(pass2_response.text)
         activities = data.get('activities', [])
+        enrich_activities_with_stations(activities)
 
         # Same shape as Dictate and Dictate All (services/summary_format.py).
         for act in activities:
@@ -1211,6 +1189,7 @@ class SmartDictationRequest(BaseModel):
 class SmartDictationResponse(BaseModel):
     summary_html: str = ''
     work_area: str = ''
+    stations: str = ''
     # The shift at this location, when it was spoken. Already placed at the
     # top of summary_html; returned as fields too so nothing has to parse it.
     start_time: str = ''
@@ -1298,12 +1277,15 @@ async def transcribe_smart(request: SmartDictationRequest):
             + INSPECTOR_VOICE_RULES + '\n\n'
             + DICTATION_SHAPE_RULES + '\n'
             + _vocabulary_block() + '\n'
+            + build_station_prompt_context(f"{work_area}\n{raw_transcription}")
+            + build_spec_prompt_context(raw_transcription) + '\n'
             + 'TRANSCRIPTION TO PARSE:\n'
             '---\n'
             + raw_transcription + '\n'
             '---\n\n'
             'Return a JSON object with exactly these fields:\n'
             '- "work_area": string — Location - Company - Work Type, such as "Station 10+50 - OHL - Pipe Installation". Use: "' + (work_area or 'Not specified') + '"\n'
+            '- "stations": string — Station range if spoken or matched from the Project Drawing Station Index, otherwise empty\n'
             '- "start_time": string — AM/PM shift start at this location only if spoken; otherwise empty\n'
             '- "end_time": string — AM/PM shift end at this location only if spoken; otherwise empty\n'
             '- "summary_html": string — PLAIN TEXT with zero HTML tags and zero parentheses. Each detail on its own line starting with \u2022 character. Example: "\u2022 OHLA excavated from Sta 10+00 to 12+50.\\n\u2022 Installed 200 LF of 12-inch DIP."\n'
@@ -1341,6 +1323,7 @@ async def transcribe_smart(request: SmartDictationRequest):
                     str(data.get('summary_html') or ''), 'transcribe-smart', mode='bullets'
                 ),
             )
+            enrich_activities_with_stations([data])
         logger.info(f'[transcribe-smart] Pass 2 result: '
                     f'summary={len(data.get("summary_html", ""))} chars, '
                     f'manpower={len(data.get("manpower", []))}, '
@@ -1523,6 +1506,9 @@ FORMAT REQUIREMENTS:
             + _vocabulary_block()
         )
 
+        gen_probe = f"{request.work_area or ''}\n{request.original_text or ''}\n{answers_text}"
+        station_and_spec = build_station_prompt_context(gen_probe) + build_spec_prompt_context(gen_probe)
+
         user_prompt = f"""WRITE THE DAILY REPORT BULLETS FROM:
 
 ORIGINAL NOTES:
@@ -1535,7 +1521,7 @@ CONTEXT:
 - Location: {request.work_area or 'Not specified'}
 - Manpower: {request.context.get('manpower_summary', '')}
 - Equipment: {request.context.get('equipment_summary', '')}
-
+{station_and_spec}
 Write the report bullets now:"""
 
         report_text = call_narrative_endpoint(
@@ -1637,6 +1623,8 @@ OUTPUT SCHEMA:
         # Pull in any other day the user named, so "same crew as 8/14" copies
         # the real rows instead of inventing a plausible crew.
         system_prompt += "\n" + INSPECTOR_VOICE_RULES + _vocabulary_block()
+        system_prompt += build_station_prompt_context(request.message)
+        system_prompt += build_spec_prompt_context(request.message)
         system_prompt += _other_day_context(request.message)
 
         user_prompt = f"""CURRENT ACTIVITIES JSON:
@@ -1676,6 +1664,7 @@ Return JSON:"""
                         act['summary'] = _clean_summary_bullets(str(act['summary']))
                     if act.get('summary_html'):
                         act['summary_html'] = _clean_summary_bullets(str(act['summary_html']))
+            enrich_activities_with_stations(mod_acts)
         
         logger.info(f'[activity-manager] replied: {data.get("reply", "")[:50]}...')
         if mod_acts is not None:
@@ -2087,6 +2076,14 @@ OUTPUT JSON:
             system_prompt += other_day
             logger.info(f'[report-chat] Cross-day context injected ({len(other_day)} chars)')
 
+        chat_probe = user_message + "\n" + "\n".join(
+            f"{a.get('work_area', '')} {a.get('summary', '')}"
+            for a in (activities or [])
+            if isinstance(a, dict)
+        )
+        system_prompt += build_station_prompt_context(chat_probe)
+        system_prompt += build_spec_prompt_context(user_message)
+
         user_prompt = f"""AVAILABLE REPORTS (For cross-report moves):
 {reports_context}
 
@@ -2194,6 +2191,7 @@ Return JSON:"""
                         act['summary'] = _clean_summary_bullets(str(act['summary']))
                     if 'summary_html' in act and act['summary_html']:
                         act['summary_html'] = _clean_summary_bullets(str(act['summary_html']))
+            enrich_activities_with_stations(new_activities)
 
         logger.info(f'[report-chat] Reply: {reply[:80]}...')
         if modified_general:
@@ -2534,7 +2532,14 @@ QUALITY STANDARDS:
             + INSPECTOR_VOICE_RULES
         )
 
-        full_system = system_prompt + '\n\n' + REWRITE_SHAPE_RULES + _vocabulary_block()
+        full_system = (
+            system_prompt
+            + '\n\n'
+            + REWRITE_SHAPE_RULES
+            + _vocabulary_block()
+            + build_station_prompt_context(request.text)
+            + build_spec_prompt_context(request.text)
+        )
         user_notes = f'RAW FIELD NOTES TO TRANSFORM:\n{request.text}'
 
         raw_text = call_narrative_endpoint(
@@ -3271,6 +3276,8 @@ async def bulk_parse(request: BulkParseRequest):
             'sit alongside the activities; they do not replace them.\n\n'
 
             + DICTATION_SHAPE_RULES + '\n\n'
+            + build_station_prompt_context(transcription + '\n' + answers_block)
+            + build_spec_prompt_context(transcription + '\n' + answers_block) + '\n'
             + 'TRANSCRIPTION TO PARSE:\n---\n' + transcription + '\n---\n'
             + answers_block
             # Spoken references to a past day ("same crew as 8/14") resolve to
@@ -3301,6 +3308,7 @@ async def bulk_parse(request: BulkParseRequest):
         data = _clean_json(raw_text)
         activities = data.get('activities', []) or []
         questions = data.get('questions', []) or []
+        enrich_activities_with_stations(activities)
 
         # The shift times open each location as two fixed lines, placed here
         # from the schema fields rather than trusted to the prose - the same
@@ -3659,6 +3667,7 @@ Extract EVERYTHING — do not summarize or skip any activities."""
 
             data = _clean_json(response.text)
             activities = data.get('activities', [])
+            enrich_activities_with_stations(activities)
             logger.info(f'[parse-report] Extracted {len(activities)} activities')
 
             # Create the report in storage
@@ -3982,7 +3991,10 @@ async def parse_dispatch(file: UploadFile = File(...)):
     Uses the Gemini Files API temp-file upload pattern (same as parse-report).
     """
 
-    client, model_name = _get_gemini_client()
+    try:
+        client, model_name = _get_gemini_client(deep=True)
+    except TypeError:
+        client, model_name = _get_gemini_client()
 
     try:
         from google.genai import types as genai_types

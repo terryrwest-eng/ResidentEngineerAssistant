@@ -9,9 +9,28 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Camera, Upload, Trash2, Loader2, Image as ImageIcon, AlertCircle } from 'lucide-react';
+import {
+  Camera,
+  Upload,
+  Trash2,
+  Loader2,
+  Image as ImageIcon,
+  AlertCircle,
+  Sparkles,
+  Plus,
+  AlertTriangle,
+  CheckCircle2,
+  X,
+} from 'lucide-react';
 import { photosApi, type CloudReportPhoto } from '@/lib/workspaceClient';
 import { authErrorMessage } from '@/lib/authClient';
+import {
+  reIntelligenceApi,
+  type AnalyzePhotosResponse,
+  type MissedWorkItem,
+} from '@/lib/reIntelligenceApi';
+import { useReportStore } from '@/stores/reportStore';
+import type { Activity } from '@/types';
 
 interface ReportPhotosPanelProps {
   reportDate: string;
@@ -25,10 +44,14 @@ function formatBytes(bytes: number): string {
 }
 
 export function ReportPhotosPanel({ reportDate, onCountChange }: ReportPhotosPanelProps) {
+  const { report, addActivity, updateActivity } = useReportStore();
   const [items, setItems] = useState<CloudReportPhoto[]>([]);
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState<AnalyzePhotosResponse | null>(null);
+  const [addedMissedIdxs, setAddedMissedIdxs] = useState<Set<number>>(new Set());
   const [dragOver, setDragOver] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -124,6 +147,49 @@ export function ReportPhotosPanel({ reportDate, onCountChange }: ReportPhotosPan
     }
   }
 
+  async function handleAnalyzePhotos() {
+    if (!validDate || items.length === 0) return;
+    setAnalyzing(true);
+    setErrorMsg('');
+    try {
+      const res = await reIntelligenceApi.analyzePhotos(reportDate, report?.activities || []);
+      setAnalysis(res);
+      setAddedMissedIdxs(new Set());
+      console.debug('[ReportPhotosPanel] Analyzed', res.photos_scanned, 'photos');
+    } catch (err) {
+      console.error('[ReportPhotosPanel] Photo analysis failed:', err);
+      setErrorMsg(authErrorMessage(err, 'Failed to analyze shift photos.'));
+    } finally {
+      setAnalyzing(false);
+    }
+  }
+
+  function handleApplyMissedWork(item: MissedWorkItem, idx: number) {
+    const acts = report?.activities || [];
+    const target = acts.find((a) => a.id === item.target_activity_id);
+    if (target) {
+      const cur = (target.summary || '').trim();
+      updateActivity(target.id, {
+        summary: cur ? `${cur}\n${item.suggested_bullet}` : item.suggested_bullet,
+        stations: target.stations || item.stations || '',
+      });
+    } else {
+      const newAct: Activity = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${idx}`,
+        work_area: item.location || 'Site Observation',
+        stations: item.stations || '',
+        summary: item.suggested_bullet,
+        manpower: [],
+        equipment: [],
+        extra_work_manpower: [],
+        extra_work_equipment: [],
+        consultant_manpower: [],
+      };
+      addActivity(newAct);
+    }
+    setAddedMissedIdxs((prev) => new Set(prev).add(idx));
+  }
+
   return (
     <section id="section-photos" className="doc-section">
       <div className="doc-section-head">
@@ -131,6 +197,18 @@ export function ReportPhotosPanel({ reportDate, onCountChange }: ReportPhotosPan
           Daily Field Photos — PMWeb Cloud Sync ({items.length})
         </span>
         <span className="doc-section-rule" />
+        {items.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void handleAnalyzePhotos()}
+            disabled={analyzing || uploading || !validDate}
+            title="Read burned-in Timemark stamps, tickets, gauges, and site work across all uploaded photos"
+          >
+            {analyzing ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+            {analyzing ? `Scanning ${items.length} Photos...` : 'Scan Photos Into Report'}
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -212,6 +290,150 @@ export function ReportPhotosPanel({ reportDate, onCountChange }: ReportPhotosPan
           </div>
         </div>
       </div>
+
+      {/* Unified Photo Scan Results (RE Upgrade #3) */}
+      {analysis && (
+        <div
+          className="wb-plate"
+          style={{
+            marginTop: '12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+            borderLeft: '4px solid var(--color-accent)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--color-text-primary)' }}>
+                Field Photo Scan Complete — {analysis.photos_scanned} Photo(s) Read from Burned-In Visual Stamps
+              </div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-tertiary)' }}>
+                {analysis.missed_work_items.length === 0
+                  ? 'Every location and operation visible in your photos is already covered in the report.'
+                  : `${analysis.missed_work_items.length} observation(s) in your photos are not yet in the report — add any item below in one click.`}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={() => setAnalysis(null)}
+              aria-label="Close photo scan results"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          {/* Watermark Warnings */}
+          {analysis.photo_observations
+            .filter((p) => p.watermark_warning)
+            .map((p) => (
+              <div
+                key={`wm-${p.filename}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '8px 10px',
+                  background: 'var(--color-danger-light)',
+                  border: '1px solid var(--color-danger-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--color-danger)',
+                  fontSize: '0.78rem',
+                }}
+              >
+                <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>{p.filename}:</strong> Google Photos "AI-generated content" watermark or corrupted stamp detected — replace with the unenhanced original photo before filing as evidence.
+                </span>
+              </div>
+            ))}
+
+          {/* Missed Work Items with Side-by-Side Photo Thumbnail */}
+          {analysis.missed_work_items.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {analysis.missed_work_items.map((m, idx) => {
+                const isAdded = addedMissedIdxs.has(idx);
+                const firstFile = m.photo_filenames?.[0] || '';
+                return (
+                  <div
+                    key={`missed-${idx}`}
+                    style={{
+                      display: 'flex',
+                      gap: '12px',
+                      alignItems: 'flex-start',
+                      flexWrap: 'wrap',
+                      padding: '10px 12px',
+                      background: 'var(--color-bg)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--radius-sm)',
+                    }}
+                  >
+                    {firstFile && thumbUrls[firstFile] && (
+                      <img
+                        src={thumbUrls[firstFile]}
+                        alt={firstFile}
+                        style={{
+                          width: '84px',
+                          height: '64px',
+                          objectFit: 'cover',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--color-border)',
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    <div style={{ flex: 1, minWidth: '200px' }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.82rem' }}>
+                        {m.location}
+                        {m.stations ? ` (${m.stations})` : ''}
+                      </div>
+                      <div style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)', marginTop: '3px', whiteSpace: 'pre-line' }}>
+                        {m.suggested_bullet}
+                      </div>
+                      {m.photo_filenames?.length > 0 && (
+                        <div className="mono" style={{ fontSize: '0.68rem', color: 'var(--color-text-tertiary)', marginTop: '4px' }}>
+                          Photos: {m.photo_filenames.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={isAdded}
+                      onClick={() => handleApplyMissedWork(m, idx)}
+                    >
+                      {isAdded ? (
+                        <>
+                          <CheckCircle2 size={13} /> Added
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={13} /> {m.target_activity_id ? 'Add Bullet' : 'Create Activity'}
+                        </>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Ticket & Gauge Readings */}
+          {analysis.ticket_and_gauge_readings.length > 0 && (
+            <div style={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)' }}>
+              <strong>Ticket & Gauge Readings Read From Photos:</strong>
+              <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
+                {analysis.ticket_and_gauge_readings.map((t, idx) => (
+                  <li key={`tg-${idx}`}>
+                    <span className="mono">{t.filename}</span>: {t.reading}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Thumbnail Grid */}
       {loading ? (

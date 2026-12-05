@@ -50,6 +50,7 @@ from app.routers.ai import (
 from app.routers.interview import HOUSE_STYLE
 from app.services.composer import NotReady, compose
 from app.services.day_record import DayRecord
+from app.services.station_index import build_station_prompt_context
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/conversation', tags=['conversation'])
@@ -241,10 +242,12 @@ def _extract(client, model_name, record: DayRecord, transcript: str,
     question. Guessing "ok" costs a wrong number in a signed document.
     """
     aimed = ', '.join(asked_keys) if asked_keys else '(nothing specific — an open turn)'
+    station_ctx = build_station_prompt_context(transcript)
     prompt = f"""You are keeping the record for a Resident Engineer's daily construction report.
 The inspector just said something. Work out which fields it answers.
 
 {HOUSE_STYLE}
+{station_ctx}
 
 THE CONVERSATION SO FAR:
 {_history_text(history) or '(this is the first thing said)'}

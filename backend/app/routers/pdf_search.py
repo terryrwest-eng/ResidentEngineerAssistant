@@ -46,10 +46,10 @@ router = APIRouter(prefix="/api", tags=["pdf-search"], dependencies=[Depends(req
 
 
 
-def _get_gemini_client(model_name: str = GEMINI_MODEL_NAME):
+def _get_gemini_client(model_name: str | None = None, *, deep: bool = False):
     """Initialize the Gemini client (resolves per-user encrypted key or server fallback)."""
     from app.core.gemini_client import get_gemini_client
-    return get_gemini_client(model_name=model_name, as_http_exception=True)
+    return get_gemini_client(model_name=model_name, deep=deep, as_http_exception=True)
 
 
 def _get_metadata_path(doc_id: str) -> str:
@@ -231,7 +231,7 @@ async def ask_question(
         except (json.JSONDecodeError, TypeError):
             history = []
 
-    client, model_name = _get_gemini_client()
+    client, model_name = _get_gemini_client(deep=True)
 
     # Track uploaded files for cleanup
     uploaded_files: list[Any] = []

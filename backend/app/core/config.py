@@ -28,11 +28,19 @@ if os.path.isfile(_env_path):
 # --- Export config values ---
 GEMINI_API_KEY: str = os.environ.get("GEMINI_API_KEY", "")
 
-# Model used by every AI endpoint. Override with GEMINI_MODEL to try another one
-# without touching code. Gemini 3 models think by default; how hard they think is
-# set per call site with ThinkingConfig(thinking_level=...) — note that Gemini 3
-# rejects the older thinking_budget parameter, so don't reintroduce it here.
-GEMINI_MODEL_NAME: str = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
+# Model used by every everyday AI endpoint (voice dictation, rewrites, report chat,
+# guided interview, timesheet/ticket scans, daily photo scans). Works on both Free
+# and Paid Google AI Studio keys and cuts guessed claims >5x vs Gemini 3.8 Flash.
+GEMINI_MODEL_NAME: str = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen")
+
+# Heavy-reasoning model reserved strictly for rare, high-stakes tasks:
+#   1. One-time Plan Drawing Station Indexing (/api/station-index/upload-plans)
+#   2. Smart PDF Spec & Submittal Search (/api/pdf/ask)
+#   3. Pre-Submit Senior RE & DRB Deep Audit (/api/re/audit-report)
+#   4. Master Schedule & Multi-Column Paving Dispatch Parsing
+# Automatically falls back to GEMINI_MODEL_NAME when a Free-tier API key is used
+# or when the user disables `use_carbon_for_deep_tasks` in Settings.
+GEMINI_DEEP_MODEL_NAME: str = os.environ.get("GEMINI_DEEP_MODEL", "gemini-4-carbon")
 
 # How hard the model thinks on every call. One of MINIMAL / LOW / MEDIUM / HIGH.
 # Applied at every call site so no endpoint silently falls back to a model default.

@@ -91,6 +91,7 @@ export interface AppSettings {
   overtime_threshold_hours?: number;
   key_streets?: string[];
   report_profile?: string;
+  use_carbon_for_deep_tasks?: boolean;
   updated_at?: string;
 }
 

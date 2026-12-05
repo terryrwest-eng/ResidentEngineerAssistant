@@ -18,9 +18,10 @@ import { BulkDictateButton } from '@/components/report/BulkDictateButton';
 import { ParseReportDialog } from '@/components/report/ParseReportDialog';
 import { DispatchImportDialog } from '@/components/report/DispatchImportDialog';
 import { EmailSummaryDialog } from '@/components/report/EmailSummaryDialog';
+import { TicketDropInDialog } from '@/components/report/TicketDropInDialog';
 import type { Activity } from '@/types';
 import { settingsApi } from '@/lib/settingsApi';
-import { Plus, ClipboardList, FileText, Truck, Mail } from 'lucide-react';
+import { Plus, ClipboardList, FileText, Truck, Mail, FileCheck2 } from 'lucide-react';
 
 function generateId(): string {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -32,6 +33,7 @@ export function ActivityList() {
   const [isParseOpen, setIsParseOpen] = useState(false);
   const [isDispatchOpen, setIsDispatchOpen] = useState(false);
   const [isEmailSummaryOpen, setIsEmailSummaryOpen] = useState(false);
+  const [isTicketDropOpen, setIsTicketDropOpen] = useState(false);
   const [companyOptions, setCompanyOptions] = useState<string[]>([]);
 
   // End time the first closed-out activity used — whichever activity that is,
@@ -116,6 +118,14 @@ export function ActivityList() {
         <div style={{ display: 'flex', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
           <button
             className="btn btn-outline"
+            onClick={() => setIsTicketDropOpen(true)}
+            title="Drop in a Kleinfelder compaction PDF, weld report, concrete/asphalt batch ticket, or sub email"
+          >
+            <FileCheck2 size={16} />
+            Drop In Ticket / Test
+          </button>
+          <button
+            className="btn btn-outline"
             onClick={() => setIsDispatchOpen(true)}
             title="Import crew from dispatch PDF"
           >
@@ -167,6 +177,10 @@ export function ActivityList() {
                 Add First Activity
               </button>
               <BulkDictateButton />
+              <button className="btn btn-outline" onClick={() => setIsTicketDropOpen(true)}>
+                <FileCheck2 size={16} />
+                Drop In Ticket / Test
+              </button>
               <button className="btn btn-outline" onClick={() => setIsDispatchOpen(true)}>
                 <Truck size={16} />
                 Dispatch
@@ -200,6 +214,7 @@ export function ActivityList() {
       {isParseOpen && <ParseReportDialog onClose={() => setIsParseOpen(false)} />}
       {isDispatchOpen && <DispatchImportDialog onClose={() => setIsDispatchOpen(false)} />}
       {isEmailSummaryOpen && <EmailSummaryDialog onClose={() => setIsEmailSummaryOpen(false)} />}
+      {isTicketDropOpen && <TicketDropInDialog onClose={() => setIsTicketDropOpen(false)} />}
     </div>
   );
 }

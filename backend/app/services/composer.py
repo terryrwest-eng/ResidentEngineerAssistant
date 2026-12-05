@@ -39,6 +39,11 @@ from app.services.narrative_model import (
     warm_narrative_endpoint_async,
 )
 from app.services.summary_format import clean_inspector_prose, with_opening_times
+from app.services.station_index import (
+    build_station_prompt_context,
+    enrich_activities_with_stations,
+)
+from app.services.spec_reference import build_spec_prompt_context
 
 logger = logging.getLogger(__name__)
 
@@ -208,11 +213,14 @@ def _write_prose(client, model_name, record: DayRecord) -> dict[str, str]:
 
     facts = _facts_for_prose(record)
     labels = record.instances.get(ACTIVITY_SECTION, [])
+    facts_probe = json.dumps(facts) + "\n" + "\n".join(labels)
+    station_and_spec_ctx = build_station_prompt_context(facts_probe) + build_spec_prompt_context(facts_probe)
 
     prompt = f"""You are writing the work narrative for a Resident Engineer's daily
 construction report. Everything below was said by the inspector who was there.
 
 {HOUSE_STYLE}
+{station_and_spec_ctx}
 
 WHAT YOU ARE WRITING
 One paragraph per location listed under LOCATIONS. Describe what was done, in
@@ -316,6 +324,7 @@ def compose(record: DayRecord, client, model_name) -> dict[str, Any]:
             'consultant_manpower': [],
             'consultant_equipment': [],
         })
+    enrich_activities_with_stations(activities)
 
     # Day-level prose that belongs to no single location — visitors, extra work
     # raised at the end of the shift, anything the inspector added after the

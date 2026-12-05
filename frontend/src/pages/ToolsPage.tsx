@@ -32,9 +32,11 @@ import {
   FileText,
   Send,
   Loader2,
+  MapPin,
 } from 'lucide-react';
+import { StationIndexPanel } from '@/components/tools/StationIndexPanel';
 
-export type ToolTab = 'pipe' | 'excavation' | 'converter' | 'concrete' | 'pdf';
+export type ToolTab = 'stations' | 'pdf' | 'pipe' | 'excavation' | 'converter' | 'concrete';
 
 export function ToolsPage({ defaultTab = 'pipe' }: { defaultTab?: ToolTab }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -43,17 +45,18 @@ export function ToolsPage({ defaultTab = 'pipe' }: { defaultTab?: ToolTab }) {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (urlTab && ['pipe', 'excavation', 'converter', 'concrete', 'pdf'].includes(urlTab)) {
+    if (urlTab && ['stations', 'pdf', 'pipe', 'excavation', 'converter', 'concrete'].includes(urlTab)) {
       setActiveTab(urlTab);
     }
   }, [urlTab]);
 
   const tabs: { id: ToolTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'stations', label: 'Station Index', icon: <MapPin size={18} /> },
+    { id: 'pdf', label: 'PDF Search', icon: <Search size={18} /> },
     { id: 'pipe', label: 'Pipe Volume', icon: <Droplets size={18} /> },
     { id: 'excavation', label: 'Excavation', icon: <Shovel size={18} /> },
     { id: 'converter', label: 'Converter', icon: <ArrowLeftRight size={18} /> },
     { id: 'concrete', label: 'Concrete', icon: <Box size={18} /> },
-    { id: 'pdf', label: 'PDF Search', icon: <Search size={18} /> },
   ];
 
   return (
@@ -117,6 +120,7 @@ export function ToolsPage({ defaultTab = 'pipe' }: { defaultTab?: ToolTab }) {
       </div>
 
       {/* Active tool */}
+      {activeTab === 'stations' && <StationIndexPanel />}
       {activeTab === 'pipe' && <PipeVolumeCalculator />}
       {activeTab === 'excavation' && <ExcavationCalculator />}
       {activeTab === 'converter' && <UnitConverter />}

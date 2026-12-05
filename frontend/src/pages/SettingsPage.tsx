@@ -140,6 +140,22 @@ function AccountCard() {
       <button
         type="button"
         className="btn btn-secondary btn-sm"
+        onClick={() => navigate('/tools?tab=stations')}
+      >
+        <MapPin size={14} /> Station Index
+      </button>
+
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={() => navigate('/guide')}
+      >
+        <BookMarked size={14} /> App Map & Guide
+      </button>
+
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
         onClick={() => navigate('/extension')}
       >
         <Puzzle size={14} /> Chrome Extension
@@ -226,6 +242,7 @@ export function SettingsPage() {
   const [geminiKey, setGeminiKey] = useState('');
   const [hasKey, setHasKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
+  const [useCarbonForDeep, setUseCarbonForDeep] = useState(true);
 
   // Custom resource codes state
   const [customLabor, setCustomLabor] = useState<string[]>([]);
@@ -276,6 +293,7 @@ export function SettingsPage() {
         setPreferredTerms(s.vocabulary?.preferred_terms || []);
         setBannedTerms(s.vocabulary?.banned_terms || []);
         setUserTemplates(s.user_templates || []);
+        setUseCarbonForDeep(s.use_carbon_for_deep_tasks !== false);
         setHasKey(keyStatus.has_key);
       } catch (err) {
         showToast('Failed to load settings', 'err');
@@ -343,6 +361,7 @@ export function SettingsPage() {
         projects,
         companies,
         user_templates: userTemplates,
+        use_carbon_for_deep_tasks: useCarbonForDeep,
         vocabulary: {
           protected_terms: protectedTerms,
           known_acronyms: knownAcronyms,
@@ -1087,6 +1106,19 @@ export function SettingsPage() {
                 <button className="btn btn-primary" onClick={saveGeminiKey} disabled={savingKey || !geminiKey.trim()}>
                   {savingKey ? <Loader2 size={16} className="spin" /> : <Save size={16} />}
                 </button>
+              </div>
+              <div style={{ marginTop: 'var(--space-md)', paddingTop: 'var(--space-sm)', borderTop: '1px solid var(--color-border)' }}>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', fontSize: '0.84rem' }}>
+                  <input
+                    type="checkbox"
+                    style={{ marginTop: '3px' }}
+                    checked={useCarbonForDeep}
+                    onChange={(e) => setUseCarbonForDeep(e.target.checked)}
+                  />
+                  <span>
+                    <strong>Use Gemini 4 Carbon for Deep Plan, Spec & DRB Checks</strong> — Everyday dictations, rewrites, and chats always run on fast Gemini 4 Hydrogen (works on Free and Paid keys). When checked, rare heavy tasks (Plan PDF Station Indexing, Smart PDF Spec Search, Pre-Submit DRB Audit, and Master Schedule / Dispatch Parsing) use Gemini 4 Carbon and automatically fall back to Gemini 4 Hydrogen if your key is on the Free tier.
+                  </span>
+                </label>
               </div>
             </div>
           </div>

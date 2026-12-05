@@ -20,6 +20,7 @@ import { TasksPage } from '@/pages/TasksPage';
 import { EmailPage } from '@/pages/EmailPage';
 import { BackfillPage } from '@/pages/BackfillPage';
 import { ExtensionHubPage } from '@/pages/ExtensionHubPage';
+import { AppGuidePage } from '@/pages/AppGuidePage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { UsersPage } from '@/pages/UsersPage';
 import { SignInPage } from '@/pages/SignInPage';
@@ -70,6 +71,7 @@ function AppShell() {
         <Route path="/tools" element={<ToolsPage />} />
         <Route path="/backfill" element={<BackfillPage />} />
         <Route path="/extension" element={<ExtensionHubPage />} />
+        <Route path="/guide" element={<AppGuidePage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/users" element={<UsersPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

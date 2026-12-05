@@ -194,6 +194,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "overtime_threshold_hours": 8.0,
     "key_streets": list(DEFAULT_KEY_STREETS),
     "report_profile": "morena",
+    "use_carbon_for_deep_tasks": True,
     "dispatch_folder_path": "",
     "tc_plan_path": "",
     # ── Standing sub crews ────────────────────────────────────────────────────
@@ -321,6 +322,7 @@ class SettingsPayload(BaseModel):
     overtime_threshold_hours: float = 8.0
     key_streets: list[str] = Field(default_factory=lambda: list(DEFAULT_KEY_STREETS))
     report_profile: str = "morena"
+    use_carbon_for_deep_tasks: bool = True
 
 
 class SyncResourcesPayload(BaseModel):

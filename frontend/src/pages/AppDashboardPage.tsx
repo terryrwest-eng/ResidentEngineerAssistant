@@ -42,6 +42,7 @@ import {
   FilePlus,
   Loader2,
   Send,
+  BookOpen,
 } from 'lucide-react';
 import {
   reportApi,
@@ -332,7 +333,15 @@ export function AppDashboardPage() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
+        <div style={{ display: 'flex', gap: 'var(--space-xs)', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ fontSize: '0.75rem', padding: '5px 10px' }}
+            onClick={() => navigate('/guide')}
+          >
+            <BookOpen size={14} /> App Map & Guide
+          </button>
           <button
             type="button"
             className="btn btn-outline"

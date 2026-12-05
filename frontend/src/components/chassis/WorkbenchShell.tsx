@@ -43,6 +43,7 @@ import {
   PanelRightOpen,
   UserPlus,
   LogIn,
+  BookOpen,
 } from 'lucide-react';
 import { useAuth } from '@/lib/authContext';
 import { type WorkspaceSummary } from '@/lib/authClient';
@@ -296,6 +297,7 @@ export function WorkbenchShell({ children }: WorkbenchShellProps) {
     ...(user?.role === 'admin'
       ? [{ idx: '12', label: 'Operators & Access', path: '/users', icon: Users, group: 'SYSTEM' }]
       : []),
+    { idx: '13', label: 'App Map & Guide', path: '/guide', icon: BookOpen, group: 'SYSTEM' },
   ];
 
   const activeNav = navItems.find(
@@ -581,6 +583,14 @@ export function WorkbenchShell({ children }: WorkbenchShellProps) {
                   {isSaving ? 'SAVING...' : isDirty ? 'UNSAVED EDITS' : isSaved ? 'SAVED' : 'NEW DRAFT'}
                 </span>
               )}
+              <button
+                type="button"
+                className="wb-chip-btn"
+                onClick={() => navigate('/guide')}
+                title="Open the complete App Map & Step-by-Step Field User Guide"
+              >
+                <BookOpen size={11} /> Guide
+              </button>
               <button
                 type="button"
                 className="wb-chip-btn"

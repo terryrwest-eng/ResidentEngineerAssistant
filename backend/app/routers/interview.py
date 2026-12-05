@@ -41,6 +41,8 @@ from app.services.narrative_model import (
     warm_narrative_endpoint_async,
 )
 from app.services.report_profiles import get_profile, list_profiles
+from app.services.station_index import build_station_prompt_context
+from app.services.spec_reference import build_spec_prompt_context
 from app.services.summary_format import (
     INSPECTOR_VOICE_RULES,
     clean_inspector_prose,
@@ -296,6 +298,8 @@ async def answer_question(request: AnswerRequest, _user=Depends(require_user)):
         'clearly said there was nothing to report, return "value": "none".\n\n'
         f'RETURN JSON EXACTLY IN THIS SHAPE:\n{_schema_for(question.kind)}\n\n'
         'THE RECORDING SAID:\n---\n' + transcript + '\n---\n'
+        + build_station_prompt_context(transcript)
+        + build_spec_prompt_context(transcript)
         # A spoken "same crew as 8/14" resolves to that day's real rows.
         + _other_day_context(transcript, reference_date=request.report_date)
     )
@@ -740,6 +744,8 @@ async def compose_report(request: ComposeRequest, _user=Depends(require_user)):
         + f'\n\nREPORT DATE: {request.report_date}\n\n'
         + 'EVERY ANSWER GIVEN TODAY (for routing — never state a fact twice):\n'
         + everything
+        + build_station_prompt_context(everything)
+        + build_spec_prompt_context(everything)
         + '\n\nTHE SECTIONS TO WRITE:\n'
         + '\n\n'.join(blocks)
     )

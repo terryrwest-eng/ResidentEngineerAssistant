@@ -49,48 +49,18 @@ class DispatchParseResult(BaseModel):
 # WHY local: avoids import-time crash if google-genai isn't installed
 # ============================================
 
-def _get_gemini_client(model_name: str = GEMINI_MODEL_NAME) -> tuple[Any, str]:
+def _get_gemini_client(model_name: str | None = None, *, deep: bool = True) -> tuple[Any, str]:
     """Initialize the Gemini client (resolves per-user encrypted key or server fallback)."""
     from app.core.gemini_client import get_gemini_client
-    return get_gemini_client(model_name=model_name, as_http_exception=False)
+    return get_gemini_client(model_name=model_name, deep=deep, as_http_exception=False)
 
 
 def _gemini_call_with_retry(
     client: Any, model_name: str, max_retries: int = MAX_RETRIES, **kwargs: Any
 ) -> Any:
-    """
-    Wrapper around client.models.generate_content() with retry on 503/429.
-
-    WHY: Gemini returns 503 UNAVAILABLE during high demand spikes.
-    These are transient — a simple retry with exponential backoff fixes it.
-    """
-    from google.genai.errors import ServerError, ClientError
-
-    last_error: Exception | None = None
-    for attempt in range(max_retries):
-        try:
-            return client.models.generate_content(model=model_name, **kwargs)
-        except ServerError as exc:
-            last_error = exc
-            wait = 2 ** (attempt + 1)  # 2s, 4s, 8s
-            logger.warning(
-                f'[dispatch-parser][gemini-retry] Attempt {attempt + 1}/{max_retries} got {exc.code}. '
-                f'Retrying in {wait}s...'
-            )
-            time.sleep(wait)
-        except ClientError as exc:
-            if exc.code == 429:
-                last_error = exc
-                wait = 2 ** (attempt + 1)
-                logger.warning(
-                    f'[dispatch-parser][gemini-retry] Attempt {attempt + 1}/{max_retries} got 429. '
-                    f'Retrying in {wait}s...'
-                )
-                time.sleep(wait)
-            else:
-                raise  # Non-retryable client error
-    # All retries exhausted
-    raise last_error  # type: ignore[misc]
+    """Delegate to centralized Gemini wrapper (sanitizes Gemini 4 params + Free-tier fallback)."""
+    from app.core.gemini_client import call_gemini_with_retry
+    return call_gemini_with_retry(client, model_name, max_retries=max_retries, **kwargs)
 
 
 def _clean_json(text: str) -> dict[str, Any]:
